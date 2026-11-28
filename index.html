@@ -592,8 +592,8 @@ function proofreadKorean(text, addPunctuation=true){
   // (2) 띄어쓰기 교정 규칙 (조사 붙여쓰기, 용언·어미 붙여쓰기, 회의·업무 복합어)
   const spacingRules=[
     // 분리된 용언·어미 결합
-    [/([가-힣]+)\s+(하겠습니다|합니다|했습니다|하겠음|하기로|하도록|해야|하려|하십시오|하세요|해주시기|됩니다|되었습니다|됐습니다)(?=\s|$|[,.!?。])/g,(m,a,b)=>/[도를을은는이가만에로서와과의]$/.test(a)?a+' '+b:a+b],
-    [/([가-힣]+)\s+(을|를|이|가|은|는|의|에|에서|에게|께|한테|으로|로|와|과|도|만|까지|부터|마저|조차|이나|나|이라도|라도|처럼|같이|보다|마다|밖에)(?=\s|$|[,.!?。])/g,'$1$2'],
+    [/([가-힣]+)\s+(하겠습니다|합니다|했습니다|하겠음|하기로|하도록|해야|하려|하십시오|하세요|해주시기|됩니다|되었습니다|됐습니다)(?=\s|$|[,.!?。])/g,(m,a,b)=>(/[도를을은는이가만에로서와과의]$/.test(a)||/(?:까지|부터|에서|에게|으로|로서|로써|에는|에도|이나|라도|처럼|보다|마다|밖에|대로|만큼|조차|마저|랑|께|쯤|경|안|내|중|전|해야|하여야|하셔야|돼야|되야|야|여|지|고|며|면|서|나|다|죠|까|음|함)$/.test(a))?a+' '+b:a+b],
+    [/([가-힣]+)\s+(을|를|이|가|은|는|의|에|에서|에게|께|한테|으로|로|와|과|도|만|까지|부터|마저|조차|이나|나|이라도|라도|처럼|보다|마다|밖에)(?=\s|$|[,.!?。])/g,'$1$2'],
     // 고유·업무 복합명사 띄어쓰기 통일
     [/회의\s+록/g,'회의록'],[/연구\s+협력실/g,'연구협력실'],[/우리\s+금융\s+경영\s+연구소/g,'우리금융경영연구소'],
     [/금주\s+에/g,'금주에'],[/차주\s+에/g,'차주에'],[/이번\s*주/g,'이번 주'],[/다음\s*주/g,'다음 주'],
@@ -614,7 +614,12 @@ function proofreadKorean(text, addPunctuation=true){
   const processed=lines.map(rawLine=>{
     let s=rawLine.replace(/[ 	]+/g,' ').trim();
     if(!s) return '';
-    // [회의 시작 14:00] 같은 시스템 태그 보존
+    // [회의 시작 14:00] 같은 시스템 태그 보존(줄 앞에 태그가 붙은 경우도 원형 유지)
+    if(/^\[[^\]]{0,40}\]/.test(s)){
+      const tag=s.match(/^\[[^\]]{0,40}\]/)[0];
+      const rest=s.slice(tag.length);
+      return (tag+rest).trim();
+    }
     if(/^\[회의\s*(시작|종료)[^\]]*\]$/.test(s)) return s;
 
     // 불릿 기호 통일
@@ -629,13 +634,21 @@ function proofreadKorean(text, addPunctuation=true){
        .replace(/\.{2,}/g,'…')
        .replace(/!{2,}/g,'!')
        .replace(/\?{2,}/g,'?')
-       .replace(/\s*:\s*/g,': ')
+       .replace(/(?<!\d)\s*:\s*(?!\d)/g,': ')
        .replace(/\s*;\s*/g,'; ')
        .replace(/\(\s+/g,'(').replace(/\s+\)/g,')')
        .replace(/“\s+/g,'“').replace(/\s+”/g,'”')
        .replace(/"\s+([^"]+?)\s+"/g,'"$1"')
        .replace(/[ 	]{2,}/g,' ')
        .trim();
+
+    // (3-1) 마침표 뒤 문장 단위 줄바꿈 (긴 음성인식 원문이 한 줄로 붙어 있는 경우)
+    if(addPunctuation&&s.length>30){
+      // 문장 종결 어미 뒤에 마침표가 없으면 붙이고 줄을 바꾼다 (음성인식 원문은 마침표가 거의 없다)
+      s=s.replace(/((?:습니다|니다|해요|했어요|하죠|하자|합시다|세요|주세요|합니다|입니다|예정입니다|예정이에요|하기로\s*했습니다))(?=\s)/g,'$1.\n');
+      s=s.replace(/([다요음함됨임까죠])([.!?])\s+(?=[가-힣A-Za-z0-9\[])/g,'$1$2\n');
+      s=s.replace(/\n{2,}/g,'\n');
+    }
 
     // (4) 종결어미/의문문 판별 후 마침표(.) 또는 물음표(?) 자동 부여
     if(addPunctuation && !/[.!?。…:]$/.test(s)){
@@ -1156,7 +1169,8 @@ function insertAtCursor(text){
    ② 그 밖에 날짜(M월 D일 · M/D)는 회의 일자를 기준으로 이번 주(월~일)면 금주, 다음 주 월요일 이후면 차주
    ③ 단독 요일·주말만 있으면 금주, 아무 표현도 없으면 금주
    ④ '차주 일정:' 같은 제목 헤더 아래 줄에만 차주 유지 */
-const NEXT_RX=/(다다음\s*주|차차주|차주|차중|다음\s*주(?!제)|담주|익주|내주(?![었어세시면겠니는ㄴ])|다음\s*달|내달|차월)/;
+const NEXT_RX=/(다다음\s*주|차차주|차주|차중|다음\s*주(?!제)|담주|익주|내주(?![었어세시면겠니는ㄴ])|다음\s*달|내달|차월|추후|향후|차기|다음\s*번|후속)/;
+const FUTURE_RX=/(?:할|될|한다는|하려는)?\s*(?:예정|계획)(?:입니다|이에요|예요|임|이었습니다|이었어요)?|하기로\s*(?:했|하)/;
 const THIS_RX=/(금주|이번\s*주|당주|금일|오늘|내일|모레|명일|이번\s*달|당월|금월|금번|(?<![가-힣])(?:당장|바로|즉시)(?![가-힣]))/;
 const WEEKDAY_RX=/(월요일|화요일|수요일|목요일|금요일|토요일|일요일|주말)/;
 let ANCHOR=null;   // 회의 일자(#meetingDate) 기준일
@@ -1173,7 +1187,7 @@ const PROCEDURE_RX=/((?:회의|미팅|안건)\s*(?:를|을|은|는|도)?\s*(?:�
 const META_RX=/(?:(?:진행|업무|전체|회의)\s*(?:상황|경과|현황|결과)|지난\s*(?:주|달)\s*(?:진행|내용|결과|상황))[가-힣\s]{0,16}(?:공유|말씀|보고|안내|설명|정리)드리|^(?:그럼|자|이제|먼저|우선|그러면)?\s*(?:간단히|간략히|짧게)?\s*(?:공유|말씀|안내|설명|보고)드리(?:겠|도록|죠)|^(?:이제|지금부터|그럼|그러면)\s*(?:시작|진행)하/;
 
 // 사적인 대화
-const PRIVATE_RX=/(점심(?:\s*(?:메뉴|먹|시간|약속|드실|드셨|뭐))|저녁\s*(?:메뉴|먹|식사|약속)|아침\s*먹|식사|밥\s*(?:먹|은|을|차리|맛)|뭐\s*먹|메뉴|맛집|커피|라떼|아메리카노|한잔|간식|디저트|케이크|빵|치킨|피자|배달|날씨|비가\s*오|눈이\s*오|덥|춥|미세먼지|황사|주말에|주말은|주말\s*계획|이번\s*주말|연휴|가족|아이\s*(?:가|는|를|의|랑|와|야|엄마|아빠|학교|유치원|어린이집)|아기|애기|육아|어린이집|유치원|학원|아들|딸|남편|와이프|아내|부모님|시댁|친정|드라마|영화|유튜브|넷플릭스|예능|축구|야구|농구|게임|운동|헬스|등산|골프|다이어트|여행|관광|숙소|쇼핑|택배|주식|부동산|로또|생일|결혼식|돌잔치|피곤|졸리|감기|병원|ㅋ|ㅎㅎ|하하|헐|대박|진짜|완전|웃기|놀랍|맛있|배고프|배\s*고프)/;
+const PRIVATE_RX=/((?:^|\s)(?:점심|저녁|아침|간식|커피|차\s*한잔)(?=\s|은|는|을|를|에|도|과|와|,|$))|(점심(?:\s*(?:메뉴|먹|시간|약속|드실|드셨|뭐))|저녁\s*(?:메뉴|먹|식사|약속)|아침\s*먹|식사|밥\s*(?:먹|은|을|차리|맛)|뭐\s*먹|메뉴|맛집|커피|라떼|아메리카노|한잔|간식|디저트|케이크|빵|치킨|피자|배달|날씨|비가\s*오|눈이\s*오|덥|춥|미세먼지|황사|주말에|주말은|주말\s*계획|이번\s*주말|연휴|가족|아이\s*(?:가|는|를|의|랑|와|야|엄마|아빠|학교|유치원|어린이집)|아기|애기|육아|어린이집|유치원|학원|아들|딸|남편|와이프|아내|부모님|시댁|친정|드라마|영화|유튜브|넷플릭스|예능|축구|야구|농구|게임|운동|헬스|등산|골프|다이어트|여행|관광|숙소|쇼핑|택배|주식|부동산|로또|생일|결혼식|돌잔치|피곤|졸리|감기|병원|ㅋ|ㅎㅎ|하하|헐|대박|진짜|완전|웃기|놀랍|맛있|배고프|배\s*고프)/;
 
 // 업무 행동(서술어)
 const ACTION_RX=/(작성|작성해|써야|써서|올려|올리|올릴|조율|조정|챙겨|챙기|필요|잡아|잡을|잡고|공유|보내|보낼|전달|준비|하자|합시다|해야|할\s*것|하기로|예정|진행|완료|확인|검토|제출|보고|협의|요청|수립|개최|방문|회신|발송|마감|점검|추진|확정|예약|구매|계약|품의|지출|정리|수정|보완|회수|납부|갱신|연장|조치|관리|제작|설치|교육|논의|취합|안내|결재|참석|출장|배포|등록|신청|접수|송부|업로드|다운로드|세팅|리뷰|정독|마련|구성|편성|집계|분석|비교|검증|테스트|공지|독려|처리|결정|합의|반영|작성하고|정리하고|보내고|준비하고|공유하고|확인하고|검토하고|올리고|챙기고|잡고)/;
@@ -1216,11 +1230,13 @@ function dateBucket(text){
 
 function bucketOf(text){
   const s=String(text||'');
-  if(NEXT_RX.test(s))return 'next';            // ① 명시적 '차주' 계열이 최우선
-  if(THIS_RX.test(s))return 'this';            // ① 명시적 '금주' 계열
-  const db=dateBucket(s);                      // ② 날짜 자동 판별
+  const nx=NEXT_RX.test(s), th=THIS_RX.test(s);
+  if(nx&&!th)return 'next';                    // ① 명시적 '차주·다음 주·추후' 계열
+  if(th)return 'this';                         // ① 명시적 '금주·오늘·이번 주' 계열
+  const db=dateBucket(s);                      // ② 날짜 자동 판별(회의 기준일 월~일)
   if(db)return db;
-  if(WEEKDAY_RX.test(s))return 'this';         // ③ 단독 요일·주말 → 금주
+  if(FUTURE_RX.test(s))return 'next';          // ③ '~할 예정/~하기로' 미래 일정
+  if(WEEKDAY_RX.test(s))return 'this';         // ④ 단독 요일·주말 → 금주
   return '';
 }
 function isProcedure(t){
@@ -1245,56 +1261,103 @@ function isWorkClause(t){
   return false;
 }
 
-/* ---------- 문장 분리 ---------- */
-function splitByPeriodWords(s){
-  const rx=/(다다음\s*주|차차주|금주|이번\s*주|차주|다음\s*주(?!제)|담주|익주|내주(?!었|어)|다음\s*달|내달|차월|이번\s*달|당월|금월|오늘|내일|모레|추후|향후)/g;
-  let m,idxs=[];
-  while((m=rx.exec(s))!==null)idxs.push(m.index);
-  if(idxs.length<=1)return [s];
-  const parts=[];let prev=0;
-  idxs.forEach((ix,i)=>{if(i===0)return;parts.push(s.slice(prev,ix));prev=ix;});
-  parts.push(s.slice(prev));
-  return parts.map(x=>x.trim()).filter(Boolean);
+/* ---------- 문장·절 분리 ----------
+   음성인식 원문은 마침표·줄바꿈이 거의 없어 한 줄에 여러 업무가 붙어 있다.
+   ① 문장 종결 어미 뒤 ② 접속사 앞 ③ 주차 표현(금주·차주…) 앞에서 절을 나누고,
+   서술어만 있는 꼬리 절은 앞 절에, 목적어만 남은 머리 절은 뒤 절에 붙여
+   "법인카드 업무는 제가" + "금주 중으로 신청 완료했습니다" 같은 조각을 되살린다. */
+const SENT_BREAK_RX=/((?:습니다|니다|입니다|됩니다|했습니다|하겠습니다|되겠습니다|하겠음|했음|예정입니다|예정이에요|예정임|하기로\s*했습니다|하기로\s*했음|해야\s*합니다|해야\s*함|주세요|바랍니다|십시오|하죠|하자|합시다|해요|했어요|할게요|할게|감사합니다|고맙습니다|이상입니다|알겠습니다|좋습니다|맞습니다|그렇습니다|좋아요|맞아요|그렇죠))(?=\s)/g;
+const CONN_SPLIT_RX=/(^|\s)(그리고|또한|아울러|먼저|우선|다음으로|그다음|이어서|한편|참고로|추가로|그런데|그러면|그럼)\s+/g;
+const WEEK_SPLIT_RX=/(^|\s)(다다음\s*주|차차주|금주|이번\s*주|이번주|당주|차주|다음\s*주|다음주|담주|익주|내주|다음\s*달|내달|차월|이번\s*달|금월|오늘|내일|모레|추후|향후)(?=\s|[에는부터까지중,.]|$)/g;
+/* 절에 서술어가 있는지 (분리 조각을 합칠지 판단) */
+const PRED_RX=/(?:하겠|합니다|했습니다|해요|했어요|한다|했다|할\s*예정|할\s*계획|하기로|해야|하도록|됩니다|되었|됐|입니다|이에요|예정|계획|필요|완료|진행|검토|처리|준비|작성|확인|공유|보고|제출|조율|선정|마무리|정리|발송|회신|안내|요청|점검|확정|등록|신청|접수|취합|결재|참석|배포|납부|갱신|연장|관리|제작|설치|교육|논의|분석|집계|마련|구성|수정|보완|반영|적용|운영|지원|연락|체크|검증|리뷰|공지|독려|조치|회수|전달|송부|개최|방문|협의|추진|수립|마감|시작|종료|먹|마시|봤|드리|드렸|주시|주세|(?:야|고요|고|며|서|면|나|지|려|려고|도록|는데|지만|죠|요)\s*$)/;
+function hasPredicate(t){return PRED_RX.test(String(t||''));}
+/* 주차·날짜·시간 표현을 걷어낸 뒤 남는 내용(명사)이 있는지 */
+function hasContentNoun(t){
+  let s=String(t||'')
+    .replace(TIME_STRIP_RX[0],' ')
+    .replace(TIME_STRIP_RX[1],' ')
+    .replace(TIME_STRIP_RX[2],' ')
+    .replace(TIME_STRIP_RX[3],' ')
+    .replace(/(?:을|를)?\s*(?:하도록|하기로|할|될|한다는|하려는)\s*(?:계획|예정|생각|것|거)(?:입니다|이에요|예요|임)?/g,' ')
+    .replace(/(?:^|\s)[가-힣]{0,5}(?:하|해|했|되|됐|드리|드릴|드렸|받|받았|주|줬|보내|보냈|올리|올렸|내리|내렸|챙기|챙겼|잡|잡았|마치|마쳤|만들|만듭|있|없|계시|봐|보|맡|먹)(?:겠|시|셨|았|었|였|어|아|여|느|ㄹ|ㄴ)?(?:습니다|습니까|ㅂ니다|ㄴ다|는다|네요|어요|아요|해요|에요|예요|죠|까요|까|다|요|음|함|됨|게요|걸요|주세요|세요)?/g,' ')
+    .replace(/(?:해야|하여야|하셔야|돼야|되야|합시다|하자|부탁드립니다|바랍니다|주세요)/g,' ')
+    .replace(/(?:합니다|입니다|됩니다|했습니다|하겠습니다|됩니다|습니까|세요)/g,' ')
+    .replace(/(?:먼저|그리고|또한|아울러|우선|그럼|그러면|일단|참고로|추가로|이제|자)/g,' ')
+    .replace(/[^가-힣A-Za-z0-9]/g,'');
+  return s.length>=2;
 }
-const CONN_RX=/^(그리고|또한|아울러|그러면|그럼|그다음|이어서|그리고\s*나서)\s*,?\s*/;
+const CONN_RX=/^(그리고|또한|아울러|그러면|그럼|그다음|다음으로|이어서|그리고\s*나서|먼저|우선|참고로|추가로|한편)\s*,?\s*/;
 function splitChunks(text){
   const out=[];
   String(text||'')
     .replace(/\[회의\s*(시작|종료)[^\]]*\]/g,'\n')
     .split(/\n|(?<=[。.!?…])\s+/)
-    .forEach(line=>{
-      const s=line.replace(/^(?:[\-•*·●○\u2022]\s*|\d+[.)]\s+)/,'').trim();
+    .forEach(line0=>{
+      let s=String(line0||'').replace(/^(?:[•·●○\u2022\-\*]\s*|\d+[.)]\s+)/,'').trim();
       if(!s)return;
-      splitByPeriodWords(s).forEach(p=>{
-        const conn=CONN_RX.test(p);
-        const c=p.replace(CONN_RX,'').trim();
-        if(c)out.push({text:c,conn:conn});
+      // ① 문장 종결 / ② 접속사 앞 / ③ 주차 표현 앞 에서 자른다
+      s=s.replace(SENT_BREAK_RX,'$1@@BRK@@');
+      s=s.replace(CONN_SPLIT_RX,(m,sp,w)=>sp+'@@BRK@@'+w+' ');
+      s=s.replace(WEEK_SPLIT_RX,(m,sp,w)=>sp+'@@BRK@@'+w);
+      let frags=s.split('@@BRK@@').map(x=>String(x).replace(CONN_RX,'').trim()).filter(Boolean);
+      if(!frags.length)return;
+
+      // 서술어가 없는 머리 조각은 다음 조각과 합친다
+      const merged=[];
+      for(let i=0;i<frags.length;i++){
+        const f=frags[i];
+        if(!hasPredicate(f)&&i<frags.length-1){frags[i+1]=f+' '+frags[i+1];continue;}
+        merged.push(f);
+      }
+      // 시간·서술어만 남은 꼬리 조각은 앞 조각에 붙인다
+      const final=[];
+      merged.forEach(f=>{
+        if(!hasContentNoun(f)&&final.length){final[final.length-1]=final[final.length-1]+' '+f;return;}
+        final.push(f);
+      });
+      final.forEach(f=>{
+        const t=f.replace(/\s+/g,' ').trim();
+        if(t)out.push({text:t,conn:false});
       });
     });
   return out;
 }
 
 /* ---------- 업무 항목 라벨 정리 : "법인카드 업무", "이사회 자료" 같은 짧은 핵심 업무명 ---------- */
+/* 주차·날짜·시간 표현 (라벨 어디에 있든 제거) */
+const TIME_STRIP_RX=[
+  /(?:지난\s*주|지난\s*달|저번\s*주|다다음\s*주|차차주|금주|이번\s*주|이번주|당주|금일|차주|다음\s*주|다음주|담주|익주|내주|다음\s*달|내달|차월|이번\s*달|금월|오늘|내일|모레|명일|추후|향후|차기|당장|즉시|조만간)(?:\s*(?:까지|에는|엔|에|은|는|중으로|중|내로|안으로|이내로|부터|쯤|경|초|말|내|안|중간|정도|안에))?/g,
+  /\d{1,2}\s*월\s*\d{1,2}\s*일(?:\s*(?:까지|까지는|에|쯤|경))?/g,
+  /(?<![\d.\/])\d{1,2}\s*[\/.]\s*\d{1,2}(?:\s*(?:까지|에))?/g,
+  /(?:월|화|수|목|금|토|일)요일(?:\s*(?:까지|에는|에|쯤|경))?/g,
+  /(?<![\d.])\d{1,2}\s*일(?:\s*(?:까지|까지는|에는|에|쯤|경))?/g,
+  /(?:예정된|예정인|예정의|예정대로)\s*/g
+];
 const LABEL_LEAD_RX=[
   /^\s*[가-힣]{2,4}\s*(?:님|과장|차장|부장|팀장|실장|선임|책임|연구원|대리|사원)?\s*[:：]\s*/,
-  /^(?:그리고|또한|아울러|그러면|그럼|그다음|다음으로|참고로|우선|먼저|추가로|일단|그리고\s*나서)\s*,?\s*/,
+  /^(?:그리고|또한|아울러|그러면|그럼|그다음|다음으로|참고로|우선|먼저|추가로|일단|한편|이어서|자)\s*,?\s*/,
   /^(?:제가|제|저는|저희가|저희는|저희|우리가|우리는|우리|당사가|당사는|각\s*(?:팀|부서|실)에서)\s+/,
-  /^(?:금주|이번\s*주|이번주|당주|금일|오늘|내일|모레|명일|이번\s*달|당월|금월|차주|다음\s*주|다음주|담주|익주|내주|다음\s*달|내달|차월|추후|향후|차기|나중에)\s*(?:에는|엔|에|은|는|까지|중|내로|안으로|부터|예정|일정|업무)?\s*[:：]\s*/,
-  /^(?:금주|이번\s*주|이번주|당주|금일|오늘|내일|모레|명일|이번\s*달|당월|금월|차주|다음\s*주|다음주|담주|익주|내주|다음\s*달|내달|차월|추후|향후|차기|나중에)(?:에는|엔|에|은|는|까지|중|내로|안으로|부터|예정)?\s+/,
-  /^(?:금주|이번\s*주|이번주|당주|금일|오늘|내일|모레|명일|이번\s*달|당월|금월|차주|다음\s*주|다음주|담주|익주|내주|다음\s*달|내달|차월|추후|향후|차기|나중에)\s+/,
-  /^(?:월요일|화요일|수요일|목요일|금요일|토요일|일요일|(?:월|화|수|목|금|토|일)(?=\s|에|까지))\s*(?:에는|에|까지)?\s*/,
-  /^(?:오전|오후|아침|저녁|밤|낮)\s*/,
-  /^(?:에는|엔|에|까지|부터|안으로|내로|이내로)\s+/
+  /^(?:여기서|그리고\s*나서|이어서)\s+/,
+  /^(?:음+|어+|아+|그|저기|약간|그러니까|그니까|암튼|아무튼|일단은)(?=\s|,|\.|$)\s*[,.]?\s*/,
+  /^(?:네|예)(?=\s|,)\s*[,.]?\s+/
 ];
+/* 문장 중간에 남은 주어·호칭 */
+const LABEL_SUBJECT_RX=/(?:^|\s)(?:[가-힣]{2,4}(?:님|팀장|실장|과장|차장|부장|대리|사원|연구원|선임|책임)|제가|저는|제|저희가|저희는|저희|우리가|우리는|우리|당사가|당사는)(?:이|가|은|는|도|께서|께)?(?=\s|$)/g;
 const LABEL_FILLER_RX=[
   /\s*(?:에\s*)?관련(?:해서|하여|해서는|된|한|되는|하는)?\s*(?:업무|사항|일|건|부분|내용)?\s*/g,
   /\s*(?:에\s*대해(?:서|서는)?|에\s*관해(?:서|서는)?)\s*/g,
-  /\s*(?:좀|잘|다시|한번|꼭|반드시|미리|빨리|모두|다)\s+/g
+  /\s*(?:좀|잘|다시|한번|꼭|반드시|미리|빨리|모두|다|같이|함께)\s+/g,
+  /(?:^|\s)(?:까지|안으로|내로|이내로|중으로|전까지|쯤|경|정도)(?=\s|$)/g
 ];
 /* 서술어 줄기 — "법인카드 업무 진행하였습니다"의 꼬리를 통째로 벗겨낸다 */
-const LABEL_VERB_STEM='마무리|다운로드|업로드|진행|처리|작성|준비|공유|보고|제출|확인|검토|완료|정리|점검|수립|개최|방문|발송|회신|협의|추진|확정|등록|신청|접수|안내|취합|결재|참석|배포|납부|갱신|연장|관리|제작|설치|교육|논의|분석|집계|마련|구성|조율|시작|종료|마감|수정|보완|반영|적용|운영|지원|요청|연락|체크|검증|정독|리뷰|세팅|공지|독려|조치|회수|전달|송부';
-const LABEL_VERB_TAIL=new RegExp('(?:^|\\s)(?:(?:'+LABEL_VERB_STEM+'))?(?:하|해|했|되|됐|드리|드렸|받|받았|주|줬|보내|보냈|올리|올렸|내리|내렸|챙기|챙겼|잡|잡았|마치|마쳤|있|없|계시)(?:겠|시|셨|았|었|였|어|아|여|느)?(?:습니다|습니까|ㅂ니다|ㄴ다|는다|네요|어요|아요|해요|에요|예요|죠|까요|까|다|요|음|함|됨|게요|걸요)?[.。!?~]*$');
+const LABEL_VERB_STEM='마무리|다운로드|업로드|진행|처리|작성|준비|공유|보고|제출|확인|검토|완료|정리|점검|수립|개최|방문|발송|회신|협의|추진|확정|등록|신청|접수|안내|취합|결재|참석|배포|납부|갱신|연장|관리|제작|설치|교육|논의|분석|집계|마련|구성|조율|시작|종료|마감|수정|보완|반영|적용|운영|지원|요청|연락|체크|검증|정독|리뷰|세팅|공지|독려|조치|회수|전달|송부|선정|배정|편성|산출|산정|결산|정산|집행|품의|구매|계약|예약|확보|교체|개선|구축|테스트|정산';
+const VERB_NOUN_LIST=LABEL_VERB_STEM.split('|');
+const GENERIC_TAIL=['업무','자료','일','사항','건','내용','문서','부분','것','거','안','데'];
+const LABEL_VERB_TAIL=new RegExp('(?:^|\\s)(?:(?:'+LABEL_VERB_STEM+'))?(?:하|해|했|할|한|되|됐|될|드리|드릴|드렸|받|받았|받을|주|줬|보내|보냈|올리|올릴|올렸|내리|내릴|내렸|챙기|챙길|챙겼|잡|잡았|잡을|마치|마칠|마쳤|있|없|계시|봐|봤|보|맡|맡았|맡을|먹|먹었|만들|만들었|만듭)(?:겠|시|셨|았|었|였|어|아|여|느|ㄹ|ㄴ)?(?:습니다|습니까|ㅂ니다|ㄴ다|는다|네요|어요|아요|해요|에요|예요|죠|까요|까|다|요|음|함|됨|게요|걸요|주세요|주시기|세요)?[.。!?~]*$');
 const LABEL_TAIL_RX=[
+  /\s*(?:이고요|하고요|이구요|하구요|이고|하고|이며|하며|인데요|인데|이면서|하면서)[.。!?~]*$/,
+  /\s*(?:같이|함께|먼저|우선|다시|역시|또)[.。!?~]*$/,
   /\s*(?:을|를)?\s*하도록\s*(?:하겠습니다|합니다|해요|하죠|할게요|함|해|하겠다|하겠음)[.。!?~]*$/,
   /\s*(?:하기로\s*(?:했습니다|하였습니다|했어요|함|하겠습니다|하죠|했음)|하기로)[.。!?~]*$/,
   /\s*[을를]?\s*(?:할|될|한다는|하려는)\s*(?:계획|예정|생각|것|거)(?:입니다|이에요|예요|이었습니다|이었어요|임|이요)?[.。!?~]*$/,
@@ -1302,9 +1365,13 @@ const LABEL_TAIL_RX=[
   LABEL_VERB_TAIL,
   /\s*(?:하겠습니다|하겠어요|하겠네요|하겠다|했습니다|했어요|했음|합니다|해요|하는\s*겁니다|할\s*겁니다|할\s*거예요|할\s*예정입니다|할\s*예정이에요|할\s*예정|예정입니다|예정이에요|예정임|예정|완료했습니다|완료|할게요|할게|하죠|합시다|하자|할까요|됩니다|됐습니다|되었습니다|되겠습니다|입니다|이에요|예요|이었다|였다|임다|임|음|함|됨|해)[.。!?~]*$/,
   /\s*(?:주시기\s*바랍니다|바랍니다|주세요|주시면\s*감사하겠습니다|주시면|주시기|부탁드립니다|부탁드려요|부탁해요|부탁|감사하겠습니다|감사합니다|고맙습니다)[.。!?~]*$/,
-  /(?:해야|하여야|하셔야|돼야|되야)[.。!?~]*$/,                       // "…해야 합니다" → "…" 남기기
+  /\s*(?:[가-힣]{2,4})?\s*(?:해야|하여야|하셔야|돼야|되야)\s*(?:합니다|해요|함|한다|하나|하죠|할까요|됩니다|됨)?[.。!?~]*$/,
+  /\s*합니다[.。!?~]*$/,
+  /\s*(?:이|가)?\s*필요(?:합니다|해요|함|하다|한)?[.。!?~]*$/,
+  /\s*(?:을|를)?\s*생각(?:입니다|이에요|이요)?[.。!?~]*$/,
+  /\s*(?:있습니다|있어요|있다|있음|없습니다|없어요|없다|없음)[.。!?~]*$/,
   /\s*(?:챙겨야|챙기|챙겨|들어가야|들어가|올려야|올려|보내야|보내|정리해야|정리해|정리하|확인해야|확인해|확인하|준비해야|준비해|준비하|작성해야|작성해|작성하|검토해야|검토해|검토하|제출해야|제출해|공유해야|공유해|공유하|진행해야|진행해|진행하|마감해야|마감해|처리해야|처리해|처리하|요청해야|요청해|점검해야|점검해|수립해야|개최해야|방문해야|발송해야|회신해야|협의해야|추진해야|확정해야|등록해야|신청해야|접수해야|안내해야|취합해야|결재해야|참석해야|배포해야|납부해야|갱신해야|연장해야|관리해야|제작해야|설치해야|교육해야|논의해야|분석해야|집계해야|마련해야|구성해야|조율해야|마무리해야|마무리하|마무리|잡아야|잡아)[.。!?~]*$/,
-  /\s*(?:해서|하여|하고서|하고|한\s*뒤|한\s*다음|하고\s*나서|한\s*후|한\s*김에)[.。!?~]*$/,
+  /\s*(?:해서|하여|하고서|하고|한\s*뒤|한\s*다음|하고\s*나서|한\s*후|한\s*김에|이고|이며|하며|이고서|인데|하면서)[.。!?~]*$/,
   /\s*(?:이|가|을|를|은|는|도|만|와|과|에|에서|으로|로)\s*$/,
   /[.。!?…~]+$/
 ];
@@ -1324,28 +1391,53 @@ function labelRestore(s,ph){
   ph.forEach(([token,w])=>{out=out.split(token).join(w);});
   return out;
 }
+/* 꼬리에서 벗겨낸 동사가 '공유·검토'처럼 그 자체로 업무명이 되는 낱말인지 */
+function verbNounFrom(cut){
+  const m=String(cut||'').match(/(?:^|\s)([가-힣]{2,6}?)\s*(?:을|를)?\s*(?:하|해|했|할|한|되|됐|될|드리|드릴|드렸)/);
+  if(!m)return '';
+  const stem=m[1].replace(/(?:도|만|은|는|이|가|을|를)$/,'');
+  return VERB_NOUN_LIST.indexOf(stem)>=0?stem:'';
+}
 function makeTaskLabel(line){
   let s=String(line||'')
     .replace(/\[회의\s*(시작|종료)[^\]]*\]/g,' ')
+    .replace(/["“”‘’()\[\]{}]/g,' ')
     .replace(/\s+/g,' ')
     .trim();
 
-  // 주어·시간 표현·군더더기 삭제
+  // ⓪ 사적 대화와 업무가 한 문장에 섞이면 업무 대목부터 자른다
+  if(PRIVATE_RX.test(s)&&WORK_STRONG_RX.test(s)){
+    const wm=WORK_STRONG_RX.exec(s);
+    if(wm&&wm.index>0){
+      let i=wm.index;
+      while(i>0&&!/[\s,.·]/.test(s[i-1]))i--;
+      s=s.slice(i).trim();
+    }
+  }
+
+  // ① 주차·날짜·시간 표현은 어디에 있든 제거 ("세금계산서 처리는 제가 금주에 완료" → "제가 완료")
+  TIME_STRIP_RX.forEach(rx=>{s=s.replace(rx,' ');});
+  s=s.replace(/\s+/g,' ').trim();
+
+  // ② 서두 군더더기·주어 제거
   for(let i=0;i<3;i++){
     const before=s;
     LABEL_LEAD_RX.forEach(rx=>{s=s.replace(rx,'');});
     s=s.trim();
     if(s===before)break;
   }
-  // "관련해서", "관련 업무", "에 대해" 같은 수식어 정리
-  LABEL_FILLER_RX.forEach(rx=>{s=s.replace(rx,' ');});
+  // ③ 문장 중간의 주어·호칭도 제거 ("세금계산서 처리는 제가" → "세금계산서 처리는")
+  LABEL_SUBJECT_RX.lastIndex=0;
+  s=s.replace(LABEL_SUBJECT_RX,' ');
+  LABEL_FILLER_RX.forEach(rx=>{rx.lastIndex=0;s=s.replace(rx,' ');});
   s=s.replace(/\s{2,}/g,' ').trim();
 
   // 휴가·출장 같은 핵심 낱말은 꼬리 제거 전에 잠시 보호
   const protect=labelProtect(s);
   s=protect.text;
 
-  // 구어체 서술어·종결어미·신호어를 끝부터 반복해서 제거
+  // ④ 구어체 서술어·종결어미·신호어를 끝부터 반복해서 제거
+  let verbNoun='';
   for(let i=0;i<12;i++){
     let changed=false;
     for(const rx of LABEL_TAIL_RX){
@@ -1355,6 +1447,7 @@ function makeTaskLabel(line){
       const rest=s.slice(0,s.length-cut.length).replace(/\s{2,}/g,' ').trim();
       if(rest.length===1)continue;                                  // "이해" → "이"처럼 낱말이 부서지지 않게
       if(!rest&&cut.replace(/[\s.。!?…~]/g,'').length<4)continue;    // 서술어 한 마디뿐이면 통째로 버린다
+      if(!verbNoun)verbNoun=verbNounFrom(cut);
       s=rest;changed=true;
       if(!s)break;
     }
@@ -1362,14 +1455,37 @@ function makeTaskLabel(line){
   }
   s=s.replace(/(을|를)\s+(?=[가-힣]{2,}$)/,' ').replace(/\s{2,}/g,' ').trim();
   // "계약서 검토 진행" → "계약서 검토" : 끝에 남은 군더더기 동작어
-  s=s.replace(/\s(?:진행|수행|처리|진척)\s*$/,'').trim();
+  s=s.replace(/\s(?:진행|수행|진척)\s*$/,'').trim();
+  // 끝에 남은 조사 다듬기
+  s=s.replace(/\s*(?:은|는|이|가|을|를|도|만|와|과|의|에서|으로|로|께)\s*$/,'').trim();
 
-  // 짧은 핵심 업무명으로 제한 (5단어 · 22자)
+  // ⑤ 중간 낱말에 붙은 조사 정리 ("법인카드 업무는 신청" → "법인카드 업무 신청")
+  {
+    const ws=s.split(' ').filter(Boolean);
+    if(ws.length>1)s=ws.map((w,i)=>(i<ws.length-1&&w.length>2)?w.replace(/(?:은|는|이|가|을|를|도|만)$/,''):w).filter(Boolean).join(' ');
+  }
+  // ⑥ 목적어가 일반 명사(업무·자료…) 뒤에 남은 동사명은 군더더기
+  {
+    const ws=s.split(' ').filter(Boolean);
+    if(ws.length>1&&VERB_NOUN_LIST.indexOf(ws[ws.length-1])>=0&&/(?:업무|자료|일|사항|건|내용|문서)$/.test(ws[ws.length-2]))ws.pop();
+    s=ws.filter(Boolean).join(' ');
+  }
+
   s=labelRestore(s,protect.ph);
-  const w=s.split(' ').filter(Boolean);
-  if(w.length>5)s=w.slice(0,5).join(' ');
+
+  // ⑤ 목적어가 일반 명사(업무·자료…)면 동사는 군더더기, 아니면 업무명으로 되살린다
+  if(verbNoun&&s){
+    const w=s.split(' ').filter(Boolean);
+    const last=w[w.length-1]||'';
+    const keepsVerb=GENERIC_TAIL.indexOf(last)<0&&VERB_NOUN_LIST.indexOf(last)<0&&w.length<4;
+    if(keepsVerb)s=s+' '+verbNoun;
+  }
+
+  // 짧은 핵심 업무명으로 제한 (5어절 · 22자)
+  const w2=s.split(' ').filter(Boolean);
+  if(w2.length>5)s=w2.slice(0,5).join(' ');
   if(s.length>22)s=s.slice(0,21)+'…';
-  return s;
+  return s.trim();
 }
 
 /* ---------- 회의록 → 금주·차주 자동 분석 ---------- */
@@ -1382,16 +1498,43 @@ function collectTask(label,bucket,seen,out){
   out.push(label);
 }
 
+function addTaskClause(content,baseBucket,seen,outT,outN){
+  const text=String(content||'').trim();
+  if(!text)return;
+  // "금주 업무랑 차주 업무를 확인하겠습니다"처럼 두 주차를 함께 말하는 틀 문장은 일정이 아니다
+  if(NEXT_RX.test(text)&&THIS_RX.test(text))return;
+
+  // 쉼표로 이어진 여러 업무 → 서술어 단위로 묶는다
+  const pieces=text.split(/\s*,\s*/).filter(Boolean);
+  const groups=[];let buf='';
+  pieces.forEach((p,i)=>{
+    buf=buf?buf+', '+p:p;
+    if(hasPredicate(p)||i===pieces.length-1){groups.push(buf);buf='';}
+  });
+
+  groups.forEach(g=>{
+    const t=g.replace(/\s+/g,' ').trim();
+    if(!t)return;
+    if(FILLER_RX.test(t))return;
+    if(PRIVATE_RX.test(t)&&!WORK_STRONG_RX.test(t))return;
+    if(isProcedure(t))return;
+    if(!isWorkClause(t))return;
+    if(NEXT_RX.test(t)&&THIS_RX.test(t))return;
+    const b=bucketOf(t)||baseBucket||'this';
+    const label=makeTaskLabel(t);
+    collectTask(label,b,seen,b==='next'?outN:outT);
+  });
+}
+
 function analyzeTasks(text){
   const outT=[],outN=[];
   const raw=String(text||'');
   if(!raw.trim())return {t:outT,n:outN};
-  const chunks=splitChunks(raw);
   const seen=new Set();
   ANCHOR=baseDate();
   let headingCtx='';   // "차주 일정:" 같은 제목 아래에서만 다음 줄로 유지
 
-  chunks.forEach(ch=>{
+  splitChunks(raw).forEach(ch=>{
     const line=cleanKorean(ch.text).replace(/\s+/g,' ').trim();
     if(!line)return;
 
@@ -1403,46 +1546,13 @@ function analyzeTasks(text){
     // 2) "금주: ○○" 형태
     let content=line, own='';
     const im=line.match(/^(금주|이번\s*주|이번주|당주|이번\s*달|금월|차주|다음\s*주|다음주|담주|익주|내주|다음\s*달|내달)\s*(?:일정|업무|할\s*일|계획|안건)?\s*[:：\-–]\s*(.+)$/);
-    if(im){own=bucketOf(im[1]);content=im[2].trim();}
+    if(im){own=bucketOf(im[1])||'';content=im[2].trim();}
 
     const ownInContent=bucketOf(content);
     if(ownInContent==='this')headingCtx='';   // 문장 자체가 금주를 말하면 제목 문맥 종료
-    // 기본 주차: 제목 아래 줄 → 제목 주차 / 그 외 업무 문장 → 금주
     const baseCtx=headingCtx||'this';
-    const bucket=ownInContent||own||baseCtx;
 
-    if(!isWorkClause(content)){
-      // 문장 중간에 업무 절이 섞인 경우(쉼표로 나눠) 다시 시도
-      const segs=content.split(/\s*,\s*/).filter(Boolean);
-      if(segs.length>1){
-        segs.forEach(seg=>{
-          const b=bucketOf(seg)||bucket;
-          if(!isWorkClause(seg))return;
-          const label=makeTaskLabel(seg);
-          collectTask(label,b,seen,b==='next'?outN:outT);
-        });
-      }
-      return;
-    }
-
-    // 3) 쉼표로 여러 업무가 이어진 경우 → 행동어 기준으로 묶기
-    const pieces=content.split(/\s*,\s*/).filter(Boolean);
-    const groups=[];let buf='';
-    pieces.forEach((p,i)=>{
-      buf=buf?buf+', '+p:p;
-      if(hasAction(p)||i===pieces.length-1){groups.push(buf);buf='';}
-    });
-
-    groups.forEach(g=>{
-      const segBucket=bucketOf(g)||bucket;
-      if(!isWorkClause(g)){
-        const label=makeTaskLabel(g);
-        if(label&&label.length>=2&&!PRIVATE_RX.test(g)&&!isProcedure(g))collectTask(label,segBucket,seen,segBucket==='next'?outN:outT);
-        return;
-      }
-      const label=makeTaskLabel(g);
-      collectTask(label,segBucket,seen,segBucket==='next'?outN:outT);
-    });
+    addTaskClause(content, ownInContent||own||baseCtx, seen, outT, outN);
   });
 
   return {t:outT,n:outN};

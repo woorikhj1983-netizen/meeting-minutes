@@ -519,7 +519,39 @@ function toastAction(msg,label,fn,ms){
   clearTimeout(toastTimer); toastTimer=setTimeout(()=>t.classList.remove('show'),ms||4200);
 }
 
+/* ---------- 음성인식 중복(겹쳐 인식) 제거 ----------
+   "세금계산서 업무를 세금계산서 업무를"처럼 같은 단어·짧은 구문(1~3어절)이 바로 이어서
+   두 번 인식되면 한 번만 남긴다. 조사·문장부호 차이는 같은 말로 본다. */
+const KO_TAIL_PARTICLE_RX=/(?:에서|에게|으로|께서|부터|까지|보다|처럼|이라고|라는|은|는|이|가|을|를|의|에|도|만|와|과|로|랑|야)$/;
+function wordKey(t){return String(t||'').replace(/[.,!?;:…"'“”‘’()\[\]{}~]/g,'').replace(KO_TAIL_PARTICLE_RX,'');}
+function collapseRepeats(text){
+  const src=String(text||'');
+  const toks=src.split(/\s+/).filter(Boolean);
+  if(toks.length<2)return src;
+  for(let pass=0;pass<6;pass++){
+    let changed=false;
+    for(let L=Math.min(3,Math.floor(toks.length/2));L>=1;L--){
+      for(let i=0;i+2*L<=toks.length;i++){
+        let same=true;
+        for(let j=0;j<L;j++){
+          const a=wordKey(toks[i+j]),b=wordKey(toks[i+L+j]);
+          if(!a||a!==b){same=false;break;}
+        }
+        if(same&&(L>1||wordKey(toks[i]).length>=2)){
+          toks.splice(i+L,L);changed=true;i--;
+        }
+      }
+    }
+    if(!changed)break;
+  }
+  return toks.join(' ');
+}
+
 /* ---------- 한국어 교정 엔진 ---------- */
+/* 업무 복합명사 + 꼬리 낱말이 한 덩어리로 인식된 경우 분리 ("세금계산서업무" → "세금계산서 업무") */
+const WORK_HEAD_NOUNS=['세금계산서','법인카드','이사회','연구협력실','송년회','신년회','워크숍','세미나','포럼','심포지엄','간담회','품의서','지출결의서','계약서','견적서','보고서','임원회의','주간업무','협의체','운영위원회','프로젝트','용역','발간물','원고','논문','설문','리포트','매뉴얼','지침','공문','시행문','예산안','TFT'];
+const WORK_TAIL_WORDS='업무|자료|일정|계획|정산|보고서|보고|검토|회의|준비|처리|마감|취합|내역|현황|안건|품의|결재|지출|발주|납품|계약|발행|수취|교부|규정|지침|교육|홍보|배포|인쇄|번역|제출|송부|공유|요청|점검|관리|등록|신청|접수|운영|제작|구축|개선|집행|선정|조율|편성|산출';
+const WORK_HEAD_SPLIT_RX=new RegExp('('+WORK_HEAD_NOUNS.join('|')+')(?=(?:'+WORK_TAIL_WORDS+'))','g');
 // 1. 한국어 맞춤법·띄어쓰기·표준어·외래어·문장부호 종합 교정 엔진
 function proofreadKorean(text, addPunctuation=true){
   if(!text) return '';
@@ -527,6 +559,8 @@ function proofreadKorean(text, addPunctuation=true){
 
   // (1) 비표준어·발음 오인식·맞춤법 오류 교정
   const spellingAndStandardRules=[
+    // 음성인식 오인식 보정 (회의·업무에서 자주 나오는 표현)
+    [/이사\s*의\s*자료|이사의자료|이사자료/g,'이사회 자료'],[/세금\s*계산서|세금\s*계산\s*서/g,'세금계산서'],[/세\s*금\s*계산서/g,'세금계산서'],
     // 맞춤법 / 어미 / 의존명사 / 용언 활용
     [/(^|[\s,])차\s?중(?=에는|에|엔|은|는|\s)/g,'$1차주'],[/(^|[\s,])차\s주(?=에는|에|엔|은|는|\s)/g,'$1차주'],[/(^|[\s,])금\s주(?=에는|에|엔|은|는|\s)/g,'$1금주'],
     [/되요/g,'돼요'],[/됬/g,'됐'],[/안됀/g,'안 된'],[/안돼는/g,'안 되는'],
@@ -599,6 +633,7 @@ function proofreadKorean(text, addPunctuation=true){
     [/금주\s+에/g,'금주에'],[/차주\s+에/g,'차주에'],[/이번\s*주/g,'이번 주'],[/다음\s*주/g,'다음 주'],
     [/품의\s+서/g,'품의서'],[/지출\s+결의서/g,'지출결의서'],[/지출\s+결의/g,'지출결의'],
     [/송년\s+회/g,'송년회'],[/워크숍\s+일정/g,'워크숍 일정'],[/법인\s+카드/g,'법인카드'],
+    [WORK_HEAD_SPLIT_RX,'$1 '],
     [/유료\s+정보\s+소스/g,'유료정보소스'],[/유료\s+정보/g,'유료정보'],
     [/수요\s+조사/g,'수요조사'],[/만족도\s+조사/g,'만족도 조사'],[/이사회\s+자료/g,'이사회 자료'],
     [/임원\s+회의/g,'임원회의'],[/주간\s+업무/g,'주간업무'],[/업무\s+보고/g,'업무보고'],
@@ -628,6 +663,9 @@ function proofreadKorean(text, addPunctuation=true){
 
     spellingAndStandardRules.forEach(([rx,rep])=>{s=s.replace(rx,rep);});
     spacingRules.forEach(([rx,rep])=>{s=s.replace(rx,rep);});
+
+    // (2-1) 겹쳐 인식된 같은 단어·구문은 한 번만
+    s=collapseRepeats(s);
 
     // (3) 문장부호 교정: 문장부호 앞 공백 제거, 뒤 공백 1칸 유지, 중복 부호 정리
     s=s.replace(/[ 	]+([,.!?。])/g,'$1')
@@ -667,7 +705,15 @@ function proofreadKorean(text, addPunctuation=true){
     return (tagPrefix?tagPrefix+' ':'')+s;
   });
 
-  return processed.join('\n');
+  // 같은 문장이 바로 이어서 두 번 들어온 경우도 한 번만
+  const out=[];
+  processed.forEach(line=>{
+    const t=String(line||'');
+    const prev=out[out.length-1];
+    if(t&&prev&&normKey(t)===normKey(prev)&&normKey(t).length>=6)return;
+    out.push(t);
+  });
+  return out.join('\n');
 }
 
 function cleanKorean(text){
@@ -1337,6 +1383,7 @@ const TIME_STRIP_RX=[
   /(?:예정된|예정인|예정의|예정대로)\s*/g
 ];
 const LABEL_LEAD_RX=[
+  /^(?:우리금융경영연구소|우리금융연구소|경영연구소|연구협력실)\s+(?=\S)/,
   /^\s*[가-힣]{2,4}\s*(?:님|과장|차장|부장|팀장|실장|선임|책임|연구원|대리|사원)?\s*[:：]\s*/,
   /^(?:그리고|또한|아울러|그러면|그럼|그다음|다음으로|참고로|우선|먼저|추가로|일단|한편|이어서|자)\s*,?\s*/,
   /^(?:제가|제|저는|저희가|저희는|저희|우리가|우리는|우리|당사가|당사는|각\s*(?:팀|부서|실)에서)\s+/,
@@ -1360,6 +1407,9 @@ const LABEL_VERB_TAIL=new RegExp('(?:^|\\s)(?:(?:'+LABEL_VERB_STEM+'))?(?:하|�
 const LABEL_TAIL_RX=[
   /\s*(?:이고요|하고요|이구요|하구요|이고|하고|이며|하며|인데요|인데|이면서|하면서)[.。!?~]*$/,
   /\s*(?:같이|함께|먼저|우선|다시|역시|또)[.。!?~]*$/,
+  /\s*(?:및|와|과|랑|이나|후|뒤)\s*$/,
+  /\s*그리고\s*$/,
+  /\s*다음\s*$/m,
   /\s*(?:을|를)?\s*하도록\s*(?:하겠습니다|합니다|해요|하죠|할게요|함|해|하겠다|하겠음)[.。!?~]*$/,
   /\s*(?:하기로\s*(?:했습니다|하였습니다|했어요|함|하겠습니다|하죠|했음)|하기로)[.。!?~]*$/,
   /\s*[을를]?\s*(?:할|될|한다는|하려는)\s*(?:계획|예정|생각|것|거)(?:입니다|이에요|예요|이었습니다|이었어요|임|이요)?[.。!?~]*$/,
@@ -1374,7 +1424,9 @@ const LABEL_TAIL_RX=[
   /\s*(?:있습니다|있어요|있다|있음|없습니다|없어요|없다|없음)[.。!?~]*$/,
   /\s*(?:챙겨야|챙기|챙겨|들어가야|들어가|올려야|올려|보내야|보내|정리해야|정리해|정리하|확인해야|확인해|확인하|준비해야|준비해|준비하|작성해야|작성해|작성하|검토해야|검토해|검토하|제출해야|제출해|공유해야|공유해|공유하|진행해야|진행해|진행하|마감해야|마감해|처리해야|처리해|처리하|요청해야|요청해|점검해야|점검해|수립해야|개최해야|방문해야|발송해야|회신해야|협의해야|추진해야|확정해야|등록해야|신청해야|접수해야|안내해야|취합해야|결재해야|참석해야|배포해야|납부해야|갱신해야|연장해야|관리해야|제작해야|설치해야|교육해야|논의해야|분석해야|집계해야|마련해야|구성해야|조율해야|마무리해야|마무리하|마무리|잡아야|잡아)[.。!?~]*$/,
   /\s*(?:해서|하여|하고서|하고|한\s*뒤|한\s*다음|하고\s*나서|한\s*후|한\s*김에|이고|이며|하며|이고서|인데|하면서)[.。!?~]*$/,
-  /\s*(?:이|가|을|를|은|는|도|만|와|과|에|에서|으로|로)\s*$/,
+  /\s*입니다[.。!?~]*$/,                        // "자료입니다" → "자료" (서술격 조사만 제거)
+  /\s*[가-힣]{2,12}니다[.。!?~]*$/,            // "진행합니다·요청드립니다"처럼 ㅂ 받침으로 융합된 종결형
+  /\s*[가-힣]{2,12}니까[.。!?~]*$/,
   /[.。!?…~]+$/
 ];
 /* '휴가·출장' 같은 낱말이 꼬리 제거 과정에서 '휴'처럼 잘리지 않도록 잠시 보호한다 */
@@ -1400,10 +1452,23 @@ function verbNounFrom(cut){
   const stem=m[1].replace(/(?:도|만|은|는|이|가|을|를)$/,'');
   return VERB_NOUN_LIST.indexOf(stem)>=0?stem:'';
 }
+/* 꼬리 조사만 떼어낸다. "회의"를 "회"로 만들지 않도록 결과가 2글자 이상일 때만 */
+function stripLabelParticle(s){
+  const w=String(s||'').trim().split(' ').filter(Boolean);
+  if(!w.length)return '';
+  const last=w[w.length-1];
+  const m=last.match(/(?:에서|에게|으로|께서|부터|까지|보다|처럼|은|는|이|가|을|를|의|에|도|만|와|과|로|께)$/);
+  if(m){
+    const stem=last.slice(0,last.length-m[0].length);
+    if(stem.length>=2){w[w.length-1]=stem;return w.join(' ').trim();}
+  }
+  return w.join(' ').trim();
+}
 function makeTaskLabel(line){
   let s=String(line||'')
     .replace(/\[회의\s*(시작|종료)[^\]]*\]/g,' ')
     .replace(/["“”‘’()\[\]{}]/g,' ')
+    .replace(/[,;、]/g,' ')
     .replace(/\s+/g,' ')
     .trim();
 
@@ -1458,8 +1523,8 @@ function makeTaskLabel(line){
   s=s.replace(/(을|를)\s+(?=[가-힣]{2,}$)/,' ').replace(/\s{2,}/g,' ').trim();
   // "계약서 검토 진행" → "계약서 검토" : 끝에 남은 군더더기 동작어
   s=s.replace(/\s(?:진행|수행|진척)\s*$/,'').trim();
-  // 끝에 남은 조사 다듬기
-  s=s.replace(/\s*(?:은|는|이|가|을|를|도|만|와|과|의|에서|으로|로|께)\s*$/,'').trim();
+  // 끝에 남은 조사 다듬기 (낱말이 한 글자로 부서지지 않게)
+  s=stripLabelParticle(s);
 
   // ⑤ 중간 낱말에 붙은 조사 정리 ("법인카드 업무는 신청" → "법인카드 업무 신청")
   {
@@ -1483,10 +1548,13 @@ function makeTaskLabel(line){
     if(keepsVerb)s=s+' '+verbNoun;
   }
 
-  // 짧은 핵심 업무명으로 제한 (5어절 · 22자)
+  // 짧은 핵심 업무명으로 제한 (4어절 · 24자, 말줄임표 없이 어절 단위로 자른다)
   const w2=s.split(' ').filter(Boolean);
-  if(w2.length>5)s=w2.slice(0,5).join(' ');
-  if(s.length>22)s=s.slice(0,21)+'…';
+  if(w2.length>4)s=w2.slice(0,4).join(' ');
+  if(s.length>24){
+    const cut=s.slice(0,24);
+    s=(cut.lastIndexOf(' ')>5?cut.slice(0,cut.lastIndexOf(' ')):cut).trim();
+  }
   return s.trim();
 }
 
@@ -1498,6 +1566,57 @@ function collectTask(label,bucket,seen,out){
   if(!normKey(label)||seen.has(k))return;
   seen.add(k);
   out.push(label);
+}
+
+/* ---------- 한 문장에 나열된 여러 업무 나누기 ----------
+   "이사회 자료 세금계산서 업무를 진행하였습니다"처럼 목적어(업무명)가 서술어 없이
+   이어 붙은 경우, 앞 목적어의 꼬리(업무·자료·일정…) 뒤에서 다음 업무명이 시작하면
+   별개의 업무로 나눈다. "송년회 행사"처럼 바로 붙은 한 덩어리는 나누지 않는다. */
+const HEAD_TAIL_RX=/(?:업무|자료|일정|계획|보고서|보고|검토|정산|결산|집행|준비|마감|취합|정리|내역|현황|결과|안건|품의|결재|지출|공유|요청|처리|수립|발주|납품|계약|발행|수취|교부|점검|관리|등록|신청|접수|홍보|배포|인쇄|번역|발표|제출|송부|회신|공문|규정|지침|매뉴얼|교육|연수|당직|회의|선정|조율|편성|산출|상신|섭외)\s*(?:을|를|은|는|이|가|의|에|와|과|도|만|및|하고|하고서|한\s*뒤|한\s*다음|후|뒤|다음|랑)?\s*$/;
+/* 업무명 머리(업무명 + 꼬리 낱말) 길이 — 서술어만 남는 조각은 업무로 치지 않는다 */
+function isPredToken(t){
+  const raw=String(t||'');
+  const w=raw.replace(/[.,!?…~]+$/,'');
+  if(!w)return false;
+  if(/[.!?…~]$/.test(raw))return true;
+  if(endsSentence(w))return true;
+  return /(?:하고|하며|해서|하여|하게|하기로|했다|한다|하는|해야|하지|되고)$/.test(w);
+}
+function headPhraseLen(seg){
+  const toks=String(seg||'').trim().split(/\s+/).filter(Boolean);
+  let n=0;
+  for(let i=0;i<toks.length;i++){
+    const t=toks[i];
+    if(!t)break;
+    if(i>0&&isPredToken(t))break;
+    n++;
+  }
+  return n;
+}
+function splitTaskHeads(text){
+  const s=String(text||'').trim();
+  if(!s)return [];
+  let marks=[];
+  try{
+    const rx=new RegExp(WORK_STRONG_RX.source,'g');
+    let m;
+    while((m=rx.exec(s))!==null){
+      marks.push(m.index);
+      if(m.index===rx.lastIndex)rx.lastIndex++;
+    }
+  }catch(e){marks=[];}
+  if(marks.length<2)return [s];
+  const parts=[];let start=0;
+  for(let k=1;k<marks.length;k++){
+    const before=s.slice(start,marks[k]);
+    const head=s.slice(marks[k]);
+    if(HEAD_TAIL_RX.test(before)&&normKey(before).length>=3&&headPhraseLen(head)>=2){
+      parts.push(s.slice(start,marks[k]).trim());
+      start=marks[k];
+    }
+  }
+  parts.push(s.slice(start).trim());
+  return parts.filter(Boolean);
 }
 
 function addTaskClause(content,baseBucket,seen,outT,outN){
@@ -1517,14 +1636,19 @@ function addTaskClause(content,baseBucket,seen,outT,outN){
   groups.forEach(g=>{
     const t=g.replace(/\s+/g,' ').trim();
     if(!t)return;
-    if(FILLER_RX.test(t))return;
-    if(PRIVATE_RX.test(t)&&!WORK_STRONG_RX.test(t))return;
-    if(isProcedure(t))return;
-    if(!isWorkClause(t))return;
-    if(NEXT_RX.test(t)&&THIS_RX.test(t))return;
-    const b=bucketOf(t)||baseBucket||'this';
-    const label=makeTaskLabel(t);
-    collectTask(label,b,seen,b==='next'?outN:outT);
+    const baseB=bucketOf(t)||baseBucket||'this';
+    splitTaskHeads(t).forEach(piece=>{
+      const p=String(piece||'').replace(/\s+/g,' ').trim();
+      if(!p)return;
+      if(FILLER_RX.test(p))return;
+      if(PRIVATE_RX.test(p)&&!WORK_STRONG_RX.test(p))return;
+      if(isProcedure(p))return;
+      if(!isWorkClause(p))return;
+      if(NEXT_RX.test(p)&&THIS_RX.test(p))return;
+      const b=bucketOf(p)||baseB;
+      const label=makeTaskLabel(p);
+      collectTask(label,b,seen,b==='next'?outN:outT);
+    });
   });
 }
 

@@ -1730,7 +1730,8 @@ function analyzeTasks(text){
   ANCHOR=baseDate();
   let headingCtx='';   // "차주 일정:" 같은 제목 아래에서만 다음 줄로 유지
 
-  splitChunks(raw).forEach(ch=>{
+  // 본문 전체를 먼저 교정한 뒤 나눈다 ("금지회는" → "금주에는"처럼 낱말 자체를 바로잡아야 주차 판정이 맞는다)
+  splitChunks(cleanKorean(raw)).forEach(ch=>{
     const line=cleanKorean(ch.text).replace(/\s+/g,' ').trim();
     if(!line)return;
 

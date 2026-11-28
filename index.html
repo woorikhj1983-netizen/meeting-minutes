@@ -1875,11 +1875,12 @@ function contentSig(){
   const d=getCurrentData();
   return JSON.stringify([d.meetingName,d.meetingDate,d.writer,d.minutes,d.fullMinutes,d.lists,d.id]);
 }
-/* 편집 화면에 이번 회의 내용이 남아 있는지 (저장 직후 등). 휴가·출장은 다음 회의로 이어 쓰는 명단이라 제외 */
+/* 편집 화면에 이번 회의 내용이 남아 있는지 (저장 직후 등). 참석자·휴가 및 출장도 저장 후에는 비운다 */
 function editorEmpty(){
   const area=$('minutes');
   return !(area&&area.value.trim())&&!fullMinutes.trim()
     &&!lists.thisWeek.length&&!lists.nextWeek.length&&!lists.attendees.length
+    &&!(lists.schedules||[]).length
     &&!lists.agendas.length&&!lists.results.length
     &&!$('meetingName').value.trim()&&!$('meetingDate').value.trim();
 }
@@ -1918,6 +1919,14 @@ function flushTaskInputs(){
   renderTasks('thisWeek');renderTasks('nextWeek');
 }
 
+/* 관리 탭(참석자·안건·휴가 및 출장) 입력란에 남아 있는 값을 비운다 */
+function clearManagerFormInputs(){
+  ['mgrS1','mgrS2','mgrS3','mgrS4','mgrS5','mgrA1','mgrA2','mgrA3','mgrG1','mgrG2','mgrG3','mgrBulk'].forEach(id=>{
+    const el=$(id);if(!el)return;
+    if(el.tagName==='SELECT')el.selectedIndex=0;else el.value='';
+  });
+}
+
 function clearEditorAfterSave(){
   const area=$('minutes');
   if(area){area.value='';}
@@ -1925,9 +1934,11 @@ function clearEditorAfterSave(){
   $('meetingDate').value='';
   $('writer').value='';
   fullMinutes='';lastInterim='';recentFinals=[];finalIdx=new Map();
-  lists.thisWeek=[];lists.nextWeek=[];lists.results=[];lists.attendees=[];lists.agendas=[];lists._liveThis=[];lists._liveNext=[];
+  lists.thisWeek=[];lists.nextWeek=[];lists.results=[];lists.attendees=[];lists.agendas=[];lists.schedules=[];lists._liveThis=[];lists._liveNext=[];
   liveThis=[];liveNext=[];suppressed=[];
   ['thisWeek','nextWeek'].forEach(id=>{const inp=$(id+'Input');if(inp)inp.value='';});
+  clearManagerFormInputs();
+  ['attendees','agendas','results','schedules'].forEach(renderList);
   renderTasks('thisWeek');renderTasks('nextWeek');
   $('proofStatus').textContent='';
   updateInterim('',false);setVoiceStatus('음성인식 대기 중',false);
@@ -1976,7 +1987,7 @@ function saveData(show){
     clearEditorAfterSave();
     lastSavedSig=contentSig();
     persistDraft();
-    toast('회의록을 저장했습니다. (목록 '+cnt+'건) 본문·금주·차주 일정은 비웠고, 참석자 '+nAtt+'명 · 휴가·출장 '+nSch+'건도 함께 보관했습니다.',4200);
+    toast('회의록을 저장했습니다. (목록 '+cnt+'건) 본문·금주·차주 일정과 참석자·휴가 및 출장 입력란은 비웠고, 참석자 '+nAtt+'명 · 휴가·출장 '+nSch+'건은 함께 보관했습니다.',4200);
     renderArchive();
   }catch(e){
     toast('저장에 실패했습니다. 브라우저 저장 공간을 확인해 주세요.');

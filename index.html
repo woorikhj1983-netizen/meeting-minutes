@@ -2200,7 +2200,7 @@ function renderArchive(){
     const mk=(label,cls,fn)=>{const b=document.createElement('button');b.textContent=label;if(cls)b.className=cls;b.onclick=fn;acts.append(b);};
     mk('열기','blue',()=>{applyData(JSON.parse(JSON.stringify(d)));persistDraft();showView('write');showTab('write');toast('회의록을 불러왔습니다.');});
     mk('미리보기','purple',()=>openPreview(d));
-    mk('다운로드','green',()=>downloadMinutes(d));
+    mk('다운로드','green',()=>downloadArchiveItem(d));
     mk('삭제','danger',()=>{
       if(!confirm('「'+(d.meetingName||'제목 없음')+'」 회의록을 목록에서 삭제할까요?'))return;
       setArchive(getArchive().filter(x=>x.id!==d.id));

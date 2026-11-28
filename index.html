@@ -2100,6 +2100,9 @@ function setArchive(arr){try{localStorage.setItem(ARCHIVE_KEY,JSON.stringify(arr
 function upsertArchive(){
   if(!currentId)currentId='m'+Date.now();
   const d=JSON.parse(JSON.stringify(getCurrentData()));
+  // 저장되는 회의록에서도 사적인 문장·호칭은 뺀다 (편집란 원문은 그대로 둔다)
+  d.minutes=stripPrivateSentences(d.minutes||'');
+  d.fullMinutes=stripPrivateSentences(d.fullMinutes||'');
   d.id=currentId;
   d.savedAt=new Date().toLocaleString('ko-KR');
   const arr=getArchive();

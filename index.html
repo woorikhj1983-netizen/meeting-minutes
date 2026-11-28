@@ -2633,6 +2633,11 @@ function loadDraft(){
   try{
     const d=JSON.parse(localStorage.getItem(DRAFT_KEY)||'null');
     if(d&&(d.minutes||d.fullMinutes||JSON.stringify(d.lists||{}).length>20))applyData(d);
+    // 본문 없이 참석자·휴가 및 출장만 자동저장으로 남아 있으면 이유를 알려 준다
+    if(!$('minutes').value.trim()&&!fullMinutes.trim()&&!$('meetingName').value.trim()&&!$('meetingDate').value.trim()
+       &&((lists.attendees||[]).length||(lists.schedules||[]).length)){
+      setTimeout(()=>toast('이전에 입력해 둔 참석자·휴가 및 출장이 남아 있습니다. [저장]하면 목록에 보관되며 화면은 비워지고, 남길 필요가 없으면 각 탭의 [🗑 전체 비우기]를 눌러 주세요.',6000),600);
+    }
   }catch(e){}
 }
 

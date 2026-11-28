@@ -175,6 +175,17 @@ button.compact{padding:8px 11px;font-size:12.5px}
 .modal.open{display:flex}
 .modalbox{background:#fff;border-radius:16px;padding:20px;max-width:850px;width:100%;max-height:88vh;overflow:auto}
 .previewtext{white-space:pre-wrap;line-height:1.8;border:1px solid #e1e9f6;padding:14px;border-radius:10px;min-height:60px;font-size:14px;background:#fbfdff}
+.prev-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px}
+.prev-cell{border:1px solid #e1e9f6;border-radius:10px;padding:9px 12px;background:#fbfdff;font-size:14px;line-height:1.55;word-break:keep-all;overflow-wrap:anywhere}
+.prev-cell b{display:block;font-size:11.5px;color:#5b729b;font-weight:800;margin-bottom:2px;letter-spacing:.02em}
+.prev-sec{margin-top:13px}
+.prev-sec h3{margin:0 0 6px;font-size:14px;color:#0f2e5c;display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.prev-sec h3 .cnt{font-size:11.5px;color:#1f5ec9;background:#eaf1ff;border-radius:999px;padding:2px 9px;font-weight:800}
+.previewlist{margin:0;padding:0;list-style:none;border:1px solid #e1e9f6;border-radius:10px;background:#fbfdff;overflow:hidden}
+.previewlist li{display:flex;gap:8px;padding:9px 12px;font-size:14px;line-height:1.6;border-top:1px dashed #e7eefa;word-break:keep-all;overflow-wrap:anywhere}
+.previewlist li:first-child{border-top:0}
+.previewlist li i{font-style:normal;font-weight:800;color:#2b6bd6;min-width:15px}
+.prev-none{margin:0;padding:11px 12px;border:1px dashed #dbe6f7;border-radius:10px;color:#8294b2;font-size:13px;background:#fafcff}
 .bottom-actions{display:flex;justify-content:flex-end;gap:9px;flex-wrap:wrap}
 .footer{font-size:11px;color:#8294b2;text-align:center;padding:8px}
 .toast{position:fixed;left:50%;bottom:24px;transform:translate(-50%,20px);background:#092e67;color:#fff;font-size:13px;font-weight:700;line-height:1.5;padding:12px 16px;border-radius:12px;box-shadow:0 10px 26px #04152f55;max-width:520px;width:calc(100% - 32px);text-align:center;opacity:0;pointer-events:none;transition:.25s;z-index:60}
@@ -475,6 +486,7 @@ let finalIdx=new Map();   // 음성인식 결과 index별로 마지막에 처리
 let lists={attendees:[],agendas:[],results:[],schedules:[],thisWeek:[],nextWeek:[]};
 let liveThis=[], liveNext=[], suppressed=[];
 let currentId=null, previewData=null, currentTab='write', fullMinutes='';
+let lastSavedSig=null;
 let liveTimer=null, toastTimer=null;
 let micPermissionGranted=false;
 let meetingElapsedMs=0, meetingTickAt=0, meetingTickTimer=null;
@@ -1294,6 +1306,22 @@ const LABEL_TAIL_RX=[
   /\s*(?:이|가|을|를|은|는|도|만|와|과|에|에서|으로|로)\s*$/,
   /[.。!?…~]+$/
 ];
+/* '휴가·출장' 같은 낱말이 꼬리 제거 과정에서 '휴'처럼 잘리지 않도록 잠시 보호한다 */
+const LABEL_PROTECT=['휴가','출장','연차','반차','병가','휴직','조퇴'];
+function labelProtect(s){
+  const ph=[];
+  let out=String(s||'');
+  LABEL_PROTECT.forEach((w,i)=>{
+    const token='\uE000'+String.fromCharCode(0xE010+i);
+    if(out.includes(w)){out=out.split(w).join(token);ph.push([token,w]);}
+  });
+  return {text:out,ph:ph};
+}
+function labelRestore(s,ph){
+  let out=s;
+  ph.forEach(([token,w])=>{out=out.split(token).join(w);});
+  return out;
+}
 function makeTaskLabel(line){
   let s=String(line||'')
     .replace(/\[회의\s*(시작|종료)[^\]]*\]/g,' ')
@@ -1310,6 +1338,10 @@ function makeTaskLabel(line){
   // "관련해서", "관련 업무", "에 대해" 같은 수식어 정리
   LABEL_FILLER_RX.forEach(rx=>{s=s.replace(rx,' ');});
   s=s.replace(/\s{2,}/g,' ').trim();
+
+  // 휴가·출장 같은 핵심 낱말은 꼬리 제거 전에 잠시 보호
+  const protect=labelProtect(s);
+  s=protect.text;
 
   // 구어체 서술어·종결어미·신호어를 끝부터 반복해서 제거
   for(let i=0;i<12;i++){
@@ -1331,6 +1363,7 @@ function makeTaskLabel(line){
   s=s.replace(/\s(?:진행|수행|처리|진척)\s*$/,'').trim();
 
   // 짧은 핵심 업무명으로 제한 (5단어 · 22자)
+  s=labelRestore(s,protect.ph);
   const w=s.split(' ').filter(Boolean);
   if(w.length>5)s=w.slice(0,5).join(' ');
   if(s.length>22)s=s.slice(0,21)+'…';
@@ -1597,6 +1630,11 @@ function getCurrentData(){
     lists:lists
   };
 }
+/* 지금 편집 화면의 내용을 한 줄짜리 서명으로 (같은 내용을 두 번 저장해 목록이 늘어나지 않게) */
+function contentSig(){
+  const d=getCurrentData();
+  return JSON.stringify([d.meetingName,d.meetingDate,d.writer,d.minutes,d.fullMinutes,d.lists,d.id]);
+}
 function getArchive(){
   try{return JSON.parse(localStorage.getItem(ARCHIVE_KEY)||'[]')||[];}catch(e){return [];}
 }
@@ -1633,7 +1671,7 @@ function clearEditorAfterSave(){
   $('meetingDate').value='';
   $('writer').value='';
   fullMinutes='';lastInterim='';recentFinals=[];finalIdx=new Map();
-  lists.thisWeek=[];lists.nextWeek=[];lists.results=[];lists._liveThis=[];lists._liveNext=[];
+  lists.thisWeek=[];lists.nextWeek=[];lists.results=[];lists.attendees=[];lists.agendas=[];lists._liveThis=[];lists._liveNext=[];
   liveThis=[];liveNext=[];suppressed=[];
   ['thisWeek','nextWeek'].forEach(id=>{const inp=$(id+'Input');if(inp)inp.value='';});
   renderTasks('thisWeek');renderTasks('nextWeek');
@@ -1645,6 +1683,7 @@ function clearEditorAfterSave(){
   try{localStorage.removeItem(BACKUP_KEY);}catch(e){}
   currentId=null;
   if(currentTab==='full')renderFullMinutes();
+  else if(currentTab!=='write')renderManager(currentTab);
 }
 
 function saveData(show){
@@ -1659,8 +1698,16 @@ function saveData(show){
   const area=$('minutes');
   const hasMinutes=(area&&area.value.replace(/\[회의\s*(시작|종료)[^\]]*\]/g,'').trim().length>0)||fullMinutes.trim().length>0;
   const hasTasks=lists.thisWeek.length+lists.nextWeek.length>0;
-  if(!hasMinutes&&!hasTasks){
-    toast('저장할 회의록 내용이 없습니다. 회의 내용을 입력하거나 녹음한 뒤 저장해 주세요.');
+  const nAtt=(lists.attendees||[]).length,nSch=(lists.schedules||[]).length;
+  const nAg=(lists.agendas||[]).length,nRes=(lists.results||[]).length;
+  const extra=nAtt+nSch+nAg+nRes;
+  const hasMeta=!!($('meetingName').value.trim()||$('meetingDate').value.trim());
+  if(!hasMinutes&&!hasTasks&&!(extra&&hasMeta)){
+    toast('저장할 회의록 내용이 없습니다. 회의 내용을 입력하거나, 회의명·일자를 적고 참석자·휴가 및 출장을 등록한 뒤 저장해 주세요.');
+    return;
+  }
+  if(contentSig()===lastSavedSig){
+    toast('방금 저장한 내용과 같습니다. 수정한 뒤 다시 저장해 주세요.');
     return;
   }
   if(!$('meetingName').value.trim()){
@@ -1671,8 +1718,9 @@ function saveData(show){
     upsertArchive();
     const cnt=getArchive().length;
     clearEditorAfterSave();
+    lastSavedSig=contentSig();
     persistDraft();
-    toast('회의록을 저장했습니다. (목록 '+cnt+'건) 방금 녹음한 내용과 금주·차주 일정은 비워 두었습니다.');
+    toast('회의록을 저장했습니다. (목록 '+cnt+'건) 본문·금주·차주 일정은 비웠고, 참석자 '+nAtt+'명 · 휴가·출장 '+nSch+'건도 함께 보관했습니다.',4200);
     renderArchive();
   }catch(e){
     toast('저장에 실패했습니다. 브라우저 저장 공간을 확인해 주세요.');
@@ -1687,7 +1735,7 @@ function buildMinutesText(d){
   const writer=((d.writer||'').trim()||'-');
   const body=[
     '========================================',
-    '우리금융경영연구소 연구협력실 회의록',
+    '연구협력실 회의',
     '========================================',
     '회의명: '+title,
     '일  자: '+(date||'-'),
@@ -1939,14 +1987,19 @@ function xSheetData(d){
   };
 
   // 제목 · 부제
-  addRow(46,[{c:1,to:4,s:1,v:'우리금융경영연구소 연구협력실 회의록'}]);
+  addRow(46,[{c:1,to:4,s:1,v:'연구협력실 회의'}]);
   addRow(23,[{c:1,to:4,s:2,v:dateText+(writer?' · 작성 '+writer:'')+' · 금주 '+tw.length+'건 · 차주 '+nw.length+'건'}]);
   addRow(9,[]);
 
   // 기본 정보
-  [['회의명',title],['일자',dateText],['작성자',writer||'-'],['참석자',attendees.length?attendees.join(', '):'-']]
+  [['회의명',title],['일자',dateText],['작성자',writer||'-'],['참석 인원',attendees.length?attendees.length+'명':'0명']]
     .forEach(([k,v])=>addRow(hFor(v,INFO_W,26),[{c:1,s:3,v:k},{c:2,to:4,s:4,v:v}]));
   addRow(11,[]);
+
+  // 참석자
+  band('♧ 참석자');
+  addRow(24,[{c:1,s:6,v:'구분'},{c:2,s:6,v:'No'},{c:3,to:4,s:6,v:'참석자'}]);
+  group('참석자',14,attendees,'등록된 참석자가 없습니다.');
 
   // 업무 정리
   band('▣ 업무 정리');
@@ -1955,12 +2008,10 @@ function xSheetData(d){
   group('차주 일정',8,nw,'다음 주 업무가 없습니다.');
 
   // 휴가 및 출장
-  if(sched.length){
-    addRow(11,[]);
-    band('✈ 휴가 및 출장');
-    addRow(24,[{c:1,s:6,v:'구분'},{c:2,s:6,v:'No'},{c:3,to:4,s:6,v:'일정'}]);
-    group('휴가·출장',14,sched,'등록된 일정이 없습니다.');
-  }
+  addRow(11,[]);
+  band('✈ 휴가 및 출장');
+  addRow(24,[{c:1,s:6,v:'구분'},{c:2,s:6,v:'No'},{c:3,to:4,s:6,v:'일정'}]);
+  group('휴가·출장',14,sched,'등록된 휴가·출장 일정이 없습니다.');
 
   // 안건 · 결정사항
   if(agendas.length||results.length){
@@ -1979,7 +2030,7 @@ function xSheetData(d){
   }
 
   addRow(10,[]);
-  addRow(20,[{c:1,to:4,s:13,v:'우리금융경영연구소 연구협력실 · '+dateText+' · 엑셀 자동 생성'}]);
+  addRow(20,[{c:1,to:4,s:13,v:'연구협력실 · '+dateText+' · 엑셀 자동 생성'}]);
 
   const sheet='<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
     +'<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
@@ -2030,8 +2081,8 @@ function buildMinutesXlsx(d){
   const core='<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
     +'<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:dcmitype="http://purl.org/dc/dcmitype/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">'
     +'<dc:title>'+xEsc(title)+'</dc:title>'
-    +'<dc:creator>우리금융경영연구소 연구협력실</dc:creator>'
-    +'<cp:lastModifiedBy>우리금융경영연구소 연구협력실</cp:lastModifiedBy>'
+    +'<dc:creator>연구협력실</dc:creator>'
+    +'<cp:lastModifiedBy>연구협력실</cp:lastModifiedBy>'
     +'<dcterms:created xsi:type="dcterms:W3CDTF">'+iso+'</dcterms:created>'
     +'<dcterms:modified xsi:type="dcterms:W3CDTF">'+iso+'</dcterms:modified>'
     +'</cp:coreProperties>';
@@ -2061,7 +2112,7 @@ function downloadMinutes(d){
   const url=URL.createObjectURL(blob);
   const stamp=/^\d{4}-\d{2}-\d{2}$/.test(out.date||'')?out.date:new Date().toLocaleDateString('en-CA');
   const a=document.createElement('a');
-  a.href=url;a.download='연구협력실_회의록_'+stamp+'.xlsx';
+  a.href=url;a.download='연구협력실_회의_'+stamp+'.xlsx';
   document.body.appendChild(a);a.click();document.body.removeChild(a);
   setTimeout(()=>URL.revokeObjectURL(url),1500);
   toast('회의록을 엑셀(.xlsx) 파일로 다운로드했습니다.');
@@ -2093,29 +2144,71 @@ function loadDraft(){
 
 function previewSections(d){
   const L=d.lists||{};
-  const j=(k,s)=>(Array.isArray(L[k])?L[k]:[]).join(s);
-  return [
-    ['회의명',d.meetingName],
-    ['일자',d.meetingDate],
-    ['작성자',d.writer],
-    ['회의록 내용',combinedMinutes(d)],
-    ['참석자',j('attendees',', ')],
-    ['금주 일정',j('thisWeek','\n')],
-    ['차주 일정',j('nextWeek','\n')],
-    ['휴가 및 출장',j('schedules','\n')]
+  const arr=k=>Array.isArray(L[k])?L[k]:[];
+  const secs=[
+    {k:'info',items:[
+      ['회의명',(d.meetingName||'').trim()||'-'],
+      ['일자',(d.meetingDate||'').trim()||'-'],
+      ['작성자',(d.writer||'').trim()||'-'],
+      ['참석 인원',arr('attendees').length?arr('attendees').length+'명':'0명']
+    ]},
+    {k:'참석자',icon:'♧',list:arr('attendees'),unit:'명'},
+    {k:'금주 일정',icon:'🔵',list:arr('thisWeek'),unit:'건'},
+    {k:'차주 일정',icon:'🟢',list:arr('nextWeek'),unit:'건'},
+    {k:'휴가 및 출장',icon:'✈',list:arr('schedules'),unit:'건'}
   ];
+  if(arr('agendas').length)secs.push({k:'주요 안건',icon:'◈',list:arr('agendas'),unit:'건'});
+  if(arr('results').length)secs.push({k:'결정사항',icon:'◎',list:arr('results'),unit:'건'});
+  secs.push({k:'회의록 내용',icon:'▤',text:combinedMinutes(d)});
+  return secs;
 }
 function openPreview(d){
   d=d||getCurrentData();
   previewData=JSON.parse(JSON.stringify(d));
   const box=$('previewContent');
   box.innerHTML='';
-  previewSections(d).forEach(([k,v])=>{
-    const h=document.createElement('h3');h.textContent=k;h.style.margin='12px 0 6px';
-    const p=document.createElement('div');p.className='previewtext';p.textContent=v||'-';
-    box.append(h,p);
+  previewSections(d).forEach(sec=>{
+    if(sec.k==='info'){
+      const g=document.createElement('div');g.className='prev-grid';
+      sec.items.forEach(([k,v])=>{
+        const c=document.createElement('div');c.className='prev-cell';
+        const b=document.createElement('b');b.textContent=k;
+        c.append(b,document.createTextNode(v));
+        g.append(c);
+      });
+      box.append(g);
+      return;
+    }
+    const wrap=document.createElement('div');wrap.className='prev-sec';
+    const h=document.createElement('h3');
+    const t=document.createElement('span');t.textContent=sec.icon+' '+sec.k;
+    h.append(t);
+    const list=sec.list||[];
+    if(sec.text==null&&list.length){
+      const c=document.createElement('span');c.className='cnt';c.textContent=list.length+(sec.unit||'건');
+      h.append(c);
+    }
+    wrap.append(h);
+    if(sec.text!=null){
+      const p=document.createElement('div');p.className='previewtext';p.textContent=String(sec.text||'').trim()||'-';
+      wrap.append(p);
+    }else if(list.length){
+      const ul=document.createElement('ul');ul.className='previewlist';
+      list.forEach((v,i)=>{
+        const li=document.createElement('li');
+        const n=document.createElement('i');n.textContent=i+1;
+        li.append(n,document.createTextNode(v));
+        ul.append(li);
+      });
+      wrap.append(ul);
+    }else{
+      const p=document.createElement('p');p.className='prev-none';p.textContent='등록된 내용이 없습니다.';
+      wrap.append(p);
+    }
+    box.append(wrap);
   });
   $('previewModal').classList.add('open');
+  const mb=$('previewModal').querySelector('.modalbox');if(mb)mb.scrollTop=0;
 }
 function closePreview(){$('previewModal').classList.remove('open');}
 
@@ -2167,11 +2260,18 @@ function showView(v){
 function renderArchive(){
   const q=($('listSearch').value||'').trim().toLowerCase();
   const all=getArchive();
-  const arr=all.filter(d=>!q||[d.meetingName,d.writer,d.minutes,d.fullMinutes,d.meetingDate].join(' ').toLowerCase().includes(q));
+  const hay=d=>{
+    const L=d.lists||{};
+    const join=k=>Array.isArray(L[k])?L[k].join(' '):'';
+    return [d.meetingName,d.writer,d.minutes,d.fullMinutes,d.meetingDate,join('attendees'),join('schedules'),join('agendas'),join('results')].join(' ').toLowerCase();
+  };
+  const arr=all.filter(d=>!q||hay(d).includes(q));
   const tAll=all.reduce((s,d)=>s+(((d.lists||{}).thisWeek||[]).length),0);
   const nAll=all.reduce((s,d)=>s+(((d.lists||{}).nextWeek||[]).length),0);
+  const aAll=all.reduce((s,d)=>s+(((d.lists||{}).attendees||[]).length),0);
+  const sAll=all.reduce((s,d)=>s+(((d.lists||{}).schedules||[]).length),0);
   const tot=$('archiveTotals');
-  if(tot)tot.textContent=all.length?('전체 금주 일정 '+tAll+'건 · 차주 일정 '+nAll+'건'):'';
+  if(tot)tot.textContent=all.length?('전체 금주 일정 '+tAll+'건 · 차주 일정 '+nAll+'건'+(aAll?' · 참석자 '+aAll+'명':'')+(sAll?' · 휴가·출장 '+sAll+'건':'')):'';
   $('archiveSummary').textContent='저장된 회의록 '+all.length+'건'+(q?' · 검색 결과 '+arr.length+'건':'');
   const box=$('archiveTable');
   box.innerHTML='';
@@ -2183,6 +2283,7 @@ function renderArchive(){
   arr.forEach((d,i)=>{
     const L=d.lists||{};
     const tw=(L.thisWeek||[]).length,nw=(L.nextWeek||[]).length,at=(L.attendees||[]).length;
+    const sc=(L.schedules||[]).length;
     const card=document.createElement('div');card.className='arc-card'+(d.id===currentId?' active':'');
     const top=document.createElement('div');top.className='arc-top';
     const no=document.createElement('span');no.className='arc-no';no.textContent=i+1;
@@ -2193,9 +2294,10 @@ function renderArchive(){
     const bT=document.createElement('span');bT.className='arc-badge this';bT.textContent='금주 '+tw+'건';
     const bN=document.createElement('span');bN.className='arc-badge next';bN.textContent='차주 '+nw+'건';
     badges.append(bT,bN);
+    if(sc){const bS=document.createElement('span');bS.className='arc-badge';bS.textContent='휴가·출장 '+sc+'건';badges.append(bS);}
     if(d.fullMinutes){const bF=document.createElement('span');bF.className='arc-badge';bF.textContent='원문 보관';badges.append(bF);}
     const meta=document.createElement('div');meta.className='arc-meta';
-    meta.textContent='작성자 '+(d.writer||'-')+' · 참석 '+at+'명 · 저장 '+(d.savedAt||'-');
+    meta.textContent='작성자 '+(d.writer||'-')+' · 참석 '+at+'명'+(sc?' · 휴가·출장 '+sc+'건':'')+' · 저장 '+(d.savedAt||'-');
     const acts=document.createElement('div');acts.className='arc-acts no-print';
     const mk=(label,cls,fn)=>{const b=document.createElement('button');b.textContent=label;if(cls)b.className=cls;b.onclick=fn;acts.append(b);};
     mk('열기','blue',()=>{applyData(JSON.parse(JSON.stringify(d)));persistDraft();showView('write');showTab('write');toast('회의록을 불러왔습니다.');});
@@ -2308,7 +2410,8 @@ const MANAGER={
     form:'<input id="mgrA1" placeholder="성명" style="width:110px"><input id="mgrA2" placeholder="소속/직급" style="width:150px">'
       +'<select id="mgrA3"><option>참석</option><option>불참</option><option>대리참석</option><option>온라인 참석</option></select>'
       +'<button class="blue" onclick="mgrAdd(\'attendees\')">＋ 추가</button>'
-      +'<input id="mgrBulk" placeholder="일괄 추가 (쉼표로 구분: 홍길동, 김철수)" style="flex:1;min-width:200px"><button onclick="mgrBulk()">일괄 추가</button>',
+      +'<input id="mgrBulk" placeholder="일괄 추가 (쉼표로 구분: 홍길동, 김철수)" style="flex:1;min-width:200px"><button onclick="mgrBulk()">일괄 추가</button>'
+      +'<button onclick="mgrRecallAttendees()" title="가장 최근에 저장한 회의록의 참석자를 그대로 불러옵니다">↺ 최근 회의 참석자</button>',
     compose:()=>{
       const n=$('mgrA1').value.trim();if(!n)return null;
       const r=$('mgrA2').value.trim(),s=$('mgrA3').value;
@@ -2362,6 +2465,19 @@ function mgrBulk(){
   if(!v.length)return;
   v.forEach(x=>{if(!lists.attendees.includes(x))lists.attendees.push(x);});
   mgrSync('attendees');
+}
+/* 저장 후 참석자를 비웠을 때, 직전 회의록의 참석자를 한 번에 되살린다 */
+function mgrRecallAttendees(){
+  const num=id=>parseFloat(String(id||'').replace(/\D/g,''))||0;
+  const cand=getArchive()
+    .filter(d=>d&&d.id!==currentId&&((d.lists||{}).attendees||[]).length)
+    .sort((a,b)=>num(b.id)-num(a.id));
+  if(!cand.length){toast('불러올 이전 회의 참석자가 없습니다.');return;}
+  const last=cand[0];
+  let added=0;
+  (last.lists.attendees||[]).forEach(x=>{if(!lists.attendees.includes(x)){lists.attendees.push(x);added++;}});
+  if(added){mgrSync('attendees');toast('「'+((last.meetingName||'').trim()||'최근 회의')+'」 참석자 '+added+'명을 불러왔습니다.');}
+  else toast('이미 모두 등록되어 있습니다.');
 }
 function renderManager(id){
   const cfg=MANAGER[id];if(!cfg)return;

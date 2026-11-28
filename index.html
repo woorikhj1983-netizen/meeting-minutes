@@ -984,8 +984,14 @@ function insertAtCursor(text){
 }
 
 /* ---------- 업무 분석 규칙 ---------- */
-const NEXT_RX=/(차주|차중|다음\s*주|담주|익주|내주|다음\s*달|내달|차월)/;
-const THIS_RX=/(금주|이번\s*주|이번주|당주|금일|오늘|내일|모레|명일|이번\s*달|당월|금월|월요일|화요일|수요일|목요일|금요일|토요일|일요일)/;
+/* 주차 판정 기준
+   ① 명시적 주차 표현(차주·다음 주·추후…)이 최우선 — 같은 문장에 요일이 있어도 유지
+   ② 날짜(M월 D일 · M/D)는 회의 일자를 기준으로 그 주(월~일) 안이면 금주, 이후면 차주
+   ③ 단독 요일·주말만 있으면 금주 */
+const NEXT_RX=/(다다음\s*주|차차주|차주|차중|다음\s*주|담주|익주|내주|다음\s*달|내달|차월|차기|추후|향후)/;
+const THIS_RX=/(금주|이번\s*주|당주|금일|오늘|내일|모레|명일|이번\s*달|당월|금월|금번|(?<![가-힣])(?:당장|바로|즉시)(?![가-힣]))/;
+const WEEKDAY_RX=/(월요일|화요일|수요일|목요일|금요일|토요일|일요일|주말)/;
+let ANCHOR=null;   // 회의 일자(#meetingDate) 기준일
 
 // 업무로 인정하는 구체 명사 (사적인 대화와 구분하는 기준)
 const WORK_STRONG_RX=/(품의|결재|결산|세금계산서|계약|견적|발주|납품|예산|집행|정산|법인카드|지출|이사회|임원|위원회|협의체|워크숍|세미나|포럼|심포지엄|간담회|송년회|신년회|회식|행사|교육|연수|출장|휴가|당직|근무|과제|프로젝트|용역|발간|원고|논문|리서치|조사|설문|데이터|리포트|보고서|공문|시행문|규정|지침|매뉴얼|채용|면접|평가|실적|감사|홍보|보도|배포|인쇄|번역|브리핑|발표|제안서|입찰|투자|자산|펀드|금리|여신|수신|리스크|컴플라이언스|TFT|tf|KPI|kpi)/;
@@ -1000,7 +1006,7 @@ const PROCEDURE_RX=/((?:회의|미팅|안건)\s*(?:를|을|은|는|도)?\s*(?:�
 const PRIVATE_RX=/(점심(?:\s*(?:메뉴|먹|시간|약속|드실|드셨|뭐))|저녁\s*(?:메뉴|먹|식사|약속)|아침\s*먹|식사|밥\s*(?:먹|은|을|차리|맛)|뭐\s*먹|메뉴|맛집|커피|라떼|아메리카노|한잔|간식|디저트|케이크|빵|치킨|피자|배달|날씨|비가\s*오|눈이\s*오|덥|춥|미세먼지|황사|주말에|주말은|주말\s*계획|이번\s*주말|연휴|가족|아이\s*(?:가|는|를|의|랑|와|야|엄마|아빠|학교|유치원|어린이집)|아기|애기|육아|어린이집|유치원|학원|아들|딸|남편|와이프|아내|부모님|시댁|친정|드라마|영화|유튜브|넷플릭스|예능|축구|야구|농구|게임|운동|헬스|등산|골프|다이어트|여행|관광|숙소|쇼핑|택배|주식|부동산|로또|생일|결혼식|돌잔치|피곤|졸리|감기|병원|ㅋ|ㅎㅎ|하하|헐|대박|진짜|완전|웃기|놀랍|맛있|배고프|배\s*고프)/;
 
 // 업무 행동(서술어)
-const ACTION_RX=/(작성|작성해|써야|써서|올려|올리|올릴|챙겨|챙기|필요|잡아|잡을|잡고|공유|보내|보낼|전달|준비|하자|합시다|해야|할\s*것|하기로|예정|진행|완료|확인|검토|제출|보고|협의|요청|수립|개최|방문|회신|발송|마감|점검|추진|확정|예약|구매|계약|품의|지출|정리|수정|보완|회수|납부|갱신|연장|조치|관리|제작|설치|교육|논의|취합|안내|결재|참석|출장|배포|등록|신청|접수|송부|업로드|다운로드|세팅|리뷰|정독|마련|구성|편성|집계|분석|비교|검증|테스트|공지|독려|처리|결정|합의|반영|작성하고|정리하고|보내고|준비하고|공유하고|확인하고|검토하고|올리고|챙기고|잡고)/;
+const ACTION_RX=/(작성|작성해|써야|써서|올려|올리|올릴|조율|조정|챙겨|챙기|필요|잡아|잡을|잡고|공유|보내|보낼|전달|준비|하자|합시다|해야|할\s*것|하기로|예정|진행|완료|확인|검토|제출|보고|협의|요청|수립|개최|방문|회신|발송|마감|점검|추진|확정|예약|구매|계약|품의|지출|정리|수정|보완|회수|납부|갱신|연장|조치|관리|제작|설치|교육|논의|취합|안내|결재|참석|출장|배포|등록|신청|접수|송부|업로드|다운로드|세팅|리뷰|정독|마련|구성|편성|집계|분석|비교|검증|테스트|공지|독려|처리|결정|합의|반영|작성하고|정리하고|보내고|준비하고|공유하고|확인하고|검토하고|올리고|챙기고|잡고)/;
 
 const DECISION_RX=/(결정|확정|합의|하기로|승인|동의|반영하기로)/;
 
@@ -1009,12 +1015,43 @@ const TASK_ACTIONS=['예정','진행','완료','확인','검토','공유','제�
 const FILLER_RX=/^(?:네|예|아|어|음|그|저|자|뭐|약간|이제|그럼|그니까|그러니까|암튼|아무튼|좋습니다|좋아요|좋네요|알겠습니다|알겠어요|알겠죠|감사합니다|고맙습니다|수고하셨습니다|고생하셨습니다|그렇습니다|그렇죠|맞습니다|맞아요|오케이|네네|예예|음음)(?:[,~\s]+(?:네|예|좋아요|좋습니다|알겠습니다|그렇죠|그럼요|맞아요))?[.!?…~\s]*$/;
 
 function hasAction(t){return ACTION_RX.test(t)||DECISION_RX.test(t)||TASK_ACTIONS.some(w=>t.includes(w));}
+
+/* 기준일: [일자] 칸 값 → 없으면 오늘 */
+function baseDate(){
+  const el=document.getElementById('meetingDate');
+  const v=(el&&el.value||'').trim();
+  let d=null;
+  if(/^\d{4}-\d{2}-\d{2}$/.test(v))d=new Date(v+'T00:00:00');
+  if(!d||isNaN(d.getTime()))d=new Date();
+  d.setHours(0,0,0,0);
+  return d;
+}
+
+/* "12월 4일", "12/4" 같은 날짜의 주차 판별 */
+function dateBucket(text){
+  const m=String(text||'').match(/(\d{1,2})\s*월\s*(\d{1,2})\s*일|(?<![\d.\/])(\d{1,2})\s*[\/.~]\s*(\d{1,2})(?![\d])/);
+  if(!m)return '';
+  const mo=+(m[1]||m[3]), da=+(m[2]||m[4]);
+  if(!(mo>=1&&mo<=12&&da>=1&&da<=31))return '';
+  const base=ANCHOR||baseDate();
+  const d=new Date(base.getFullYear(),mo-1,da);
+  if(d.getMonth()!==mo-1)return '';            // 2월 30일 같은 잘못된 날짜
+  if((d-base)/86400000 < -183)d.setFullYear(d.getFullYear()+1);   // 연말→연초 보정
+  const dow=(base.getDay()+6)%7;                // 0=월요일
+  const monday=new Date(base); monday.setDate(base.getDate()-dow); monday.setHours(0,0,0,0);
+  const sunday=new Date(monday); sunday.setDate(monday.getDate()+6); sunday.setHours(0,0,0,0);
+  if(d>sunday)return 'next';                   // 다음 주(월요일) 이후
+  return 'this';                               // 기준일이 속한 주(지난 날짜 포함)
+}
+
 function bucketOf(text){
-  const n=text.search(NEXT_RX), t=text.search(THIS_RX);
-  if(n<0&&t<0)return '';
-  if(n<0)return 'this';
-  if(t<0)return 'next';
-  return n<t?'next':'this';
+  const s=String(text||'');
+  if(NEXT_RX.test(s))return 'next';            // ① 명시적 '차주' 계열이 최우선
+  if(THIS_RX.test(s))return 'this';            // ① 명시적 '금주' 계열
+  const db=dateBucket(s);                      // ② 날짜 자동 판별
+  if(db)return db;
+  if(WEEKDAY_RX.test(s))return 'this';         // ③ 단독 요일·주말 → 금주
+  return '';
 }
 function isProcedure(t){
   if(!PROCEDURE_RX.test(t))return false;
@@ -1039,7 +1076,7 @@ function isWorkClause(t){
 
 /* ---------- 문장 분리 ---------- */
 function splitByPeriodWords(s){
-  const rx=/(금주|이번\s*주|차주|다음\s*주|담주|익주|내주)/g;
+  const rx=/(다다음\s*주|차차주|금주|이번\s*주|차주|다음\s*주|담주|익주|내주|다음\s*달|내달|차월|이번\s*달|당월|금월|오늘|내일|모레|추후|향후)/g;
   let m,idxs=[];
   while((m=rx.exec(s))!==null)idxs.push(m.index);
   if(idxs.length<=1)return [s];
@@ -1048,6 +1085,7 @@ function splitByPeriodWords(s){
   parts.push(s.slice(prev));
   return parts.map(x=>x.trim()).filter(Boolean);
 }
+const CONN_RX=/^(그리고|또한|아울러|그러면|그럼|그다음|이어서|그리고\s*나서)\s*,?\s*/;
 function splitChunks(text){
   const out=[];
   String(text||'')
@@ -1057,8 +1095,9 @@ function splitChunks(text){
       const s=line.replace(/^(?:[\-•*·●○\u2022]\s*|\d+[.)]\s+)/,'').trim();
       if(!s)return;
       splitByPeriodWords(s).forEach(p=>{
-        const c=p.replace(/^(그리고|또한|아울러|그러면|그럼|그다음|이어서|그리고\s*나서)\s*,?\s*/,'').trim();
-        if(c)out.push(c);
+        const conn=CONN_RX.test(p);
+        const c=p.replace(CONN_RX,'').trim();
+        if(c)out.push({text:c,conn:conn});
       });
     });
   return out;
@@ -1108,16 +1147,18 @@ function analyzeTasks(text){
   if(!raw.trim())return {t:outT,n:outN};
   const chunks=splitChunks(raw);
   const seen=new Set();
-  let ctx='this';
+  ANCHOR=baseDate();
+  let headingCtx='';   // "차주 일정:" 같은 제목 아래에서만 다음 줄로 유지
+  let lastBucket='';   // 연결어(그리고/또한)로 이어진 문장만 이어받음
 
-  chunks.forEach(chunk=>{
-    const line=cleanKorean(chunk).replace(/\s+/g,' ').trim();
+  chunks.forEach(ch=>{
+    const line=cleanKorean(ch.text).replace(/\s+/g,' ').trim();
     if(!line)return;
 
     // 1) "금주 일정", "차주 업무:" 같은 제목 줄
     const headKey=line.replace(/[\s:：\[\]()]/g,'');
-    if(/^(금주|이번주|당주|이번달|금월)(일정|업무|할일|계획|안건)?$/.test(headKey)){ctx='this';return;}
-    if(/^(차주|다음주|담주|익주|내주|다음달|내달)(일정|업무|할일|계획|안건)?$/.test(headKey)){ctx='next';return;}
+    if(/^(금주|이번주|당주|이번달|금월)(일정|업무|할일|계획|안건)?$/.test(headKey)){headingCtx='this';lastBucket='';return;}
+    if(/^(차주|다음주|담주|익주|내주|다음달|내달|차월)(일정|업무|할일|계획|안건)?$/.test(headKey)){headingCtx='next';lastBucket='';return;}
 
     // 2) "금주: ○○" 형태
     let content=line, own='';
@@ -1125,8 +1166,10 @@ function analyzeTasks(text){
     if(im){own=bucketOf(im[1]);content=im[2].trim();}
 
     const ownInContent=bucketOf(content);
-    const bucket=ownInContent||own||ctx;
-    if(ownInContent||own)ctx=bucket;
+    // 기본 주차: 제목 아래 줄 → 제목 주차 / 연결어로 이어진 문장 → 직전 문장 주차 / 그 외 → 금주
+    const baseCtx=headingCtx||(ch.conn?lastBucket:'')||'this';
+    const bucket=ownInContent||own||baseCtx;
+    lastBucket=bucket;
 
     if(!isWorkClause(content)){
       // 문장 중간에 업무 절이 섞인 경우(쉼표로 나눠) 다시 시도

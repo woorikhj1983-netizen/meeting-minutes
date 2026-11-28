@@ -1062,12 +1062,14 @@ function appendTranscript(text){
       scheduleLiveSync(120);
       return;
     }
-    // ③ 경계가 겹치는 부분 제거
-    const ov=borderOverlap(seg,add);
+    // ③ 경계가 겹치는 부분 제거 (겹침 길이는 공백·부호를 뺀 기준으로 재고, 그 기준으로 자른다)
+    const ov=borderOverlap(nSeg,nAdd);
     if(ov>0){
       const rest=add.slice(cutByNorm(add,ov)).replace(/^[\s.,:;]+/,'').trim();
       if(!rest)return;
-      area.value=cur.replace(/\s+$/,'')+rest;
+      // 조사·문장부호로 이어지면 그대로, 새 낱말이면 한 칸 띄운다 ("업무를진행" 방지)
+      const glueHead=/^(?:[,.!?…）)\]】]|(?:을|를|은|는|이|가|의|에|에서|에게|으로|로|와|과|도|만|께|부터|까지|처럼|보다|이나|나|랑)(?:\s|$))/.test(rest);
+      area.value=cur.replace(/\s+$/,'')+(glueHead?'':' ')+rest;
       area.scrollTop=area.scrollHeight;
       scheduleLiveSync(120);
       return;

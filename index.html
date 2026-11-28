@@ -487,6 +487,7 @@ let lists={attendees:[],agendas:[],results:[],schedules:[],thisWeek:[],nextWeek:
 let liveThis=[], liveNext=[], suppressed=[];
 let currentId=null, previewData=null, currentTab='write', fullMinutes='';
 let lastSavedSig=null;
+let lastRecord=null;   // 저장 직후 비운 화면에서도 다운로드·미리보기가 방금 저장한 회의록을 쓰도록
 let liveTimer=null, toastTimer=null;
 let micPermissionGranted=false;
 let meetingElapsedMs=0, meetingTickAt=0, meetingTickTimer=null;
@@ -1635,6 +1636,20 @@ function contentSig(){
   const d=getCurrentData();
   return JSON.stringify([d.meetingName,d.meetingDate,d.writer,d.minutes,d.fullMinutes,d.lists,d.id]);
 }
+/* 편집 화면에 이번 회의 내용이 남아 있는지 (저장 직후 등). 휴가·출장은 다음 회의로 이어 쓰는 명단이라 제외 */
+function editorEmpty(){
+  const area=$('minutes');
+  return !(area&&area.value.trim())&&!fullMinutes.trim()
+    &&!lists.thisWeek.length&&!lists.nextWeek.length&&!lists.attendees.length
+    &&!lists.agendas.length&&!lists.results.length
+    &&!$('meetingName').value.trim()&&!$('meetingDate').value.trim();
+}
+/* 미리보기·다운로드·출력에 쓸 데이터: 화면이 비었으면 방금 저장한 회의록 */
+function dataForShare(){
+  if(!editorEmpty())return getCurrentData();
+  if(lastRecord)return JSON.parse(JSON.stringify(lastRecord));
+  return getCurrentData();
+}
 function getArchive(){
   try{return JSON.parse(localStorage.getItem(ARCHIVE_KEY)||'[]')||[];}catch(e){return [];}
 }
@@ -1717,6 +1732,8 @@ function saveData(show){
   try{
     upsertArchive();
     const cnt=getArchive().length;
+    const saved=JSON.parse(JSON.stringify(getCurrentData()));saved.id=currentId;
+    lastRecord=saved;
     clearEditorAfterSave();
     lastSavedSig=contentSig();
     persistDraft();
@@ -2104,7 +2121,8 @@ function buildMinutesXlsx(d){
 }
 
 function downloadMinutes(d){
-  if(!d){persistDraft();d=getCurrentData();}
+  let usedLast=false;
+  if(!d){persistDraft();const cur=getCurrentData();d=dataForShare();usedLast=(d!==cur);}
   let out;
   try{out=buildMinutesXlsx(d);}
   catch(e){toast('엑셀 파일을 만들지 못했습니다. 잠시 후 다시 시도해 주세요.');return;}
@@ -2115,7 +2133,7 @@ function downloadMinutes(d){
   a.href=url;a.download='연구협력실_회의_'+stamp+'.xlsx';
   document.body.appendChild(a);a.click();document.body.removeChild(a);
   setTimeout(()=>URL.revokeObjectURL(url),1500);
-  toast('회의록을 엑셀(.xlsx) 파일로 다운로드했습니다.');
+  toast(usedLast?'방금 저장한 회의록을 엑셀(.xlsx) 파일로 다운로드했습니다.':'회의록을 엑셀(.xlsx) 파일로 다운로드했습니다.');
 }
 /* 목록의 [다운로드] 버튼도 같은 엑셀 양식으로 내려받는다 */
 function downloadArchiveItem(d){downloadMinutes(d);}
@@ -2163,7 +2181,7 @@ function previewSections(d){
   return secs;
 }
 function openPreview(d){
-  d=d||getCurrentData();
+  d=d||dataForShare();
   previewData=JSON.parse(JSON.stringify(d));
   const box=$('previewContent');
   box.innerHTML='';
@@ -2216,7 +2234,7 @@ function escHtml(s){
   return String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 }
 function printMinutes(d){
-  d=d||getCurrentData();
+  d=d||dataForShare();
   const L=d.lists||{};
   const arr=k=>Array.isArray(L[k])?L[k]:[];
   const ul=a=>a.length?'<ul>'+a.map(v=>'<li>'+escHtml(v)+'</li>').join('')+'</ul>':'<p class="none">-</p>';
@@ -2365,6 +2383,7 @@ function newMinutes(){
   if(!confirm('새 회의록을 작성할까요?\n현재 작성 중인 내용은 [저장]하지 않았다면 목록에 남지 않습니다.'))return;
   if(meetingState!=='idle')finishMeeting(true);
   applyData({});
+  lastRecord=null;lastSavedSig=null;
   $('proofStatus').textContent='';
   persistDraft();
   showView('write');

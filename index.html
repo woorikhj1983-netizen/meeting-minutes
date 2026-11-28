@@ -319,7 +319,8 @@ button.compact{padding:8px 11px;font-size:12.5px}
   #listView .backup-row>.small{flex:1 0 100%!important;min-width:0!important}
   #listView .backup-row>button{flex:1 1 48%;min-height:44px}
   .arc-acts button{min-height:44px;padding:8px 4px;font-size:12.5px}
-  .modalbox{padding:16px;border-radius:14px;max-height:92vh}
+  .modalbox{padding:16px;border-radius:14px;max-height:calc(92vh - var(--appbar-h))}
+  .modal{padding-bottom:calc(var(--appbar-h) + env(safe-area-inset-bottom) + 12px)}
   .previewtext{font-size:15px;padding:12px}
   .footer{padding:1px 4px 2px}
   .toast{bottom:calc(var(--appbar-h) + env(safe-area-inset-bottom) + 10px);font-size:13px}
